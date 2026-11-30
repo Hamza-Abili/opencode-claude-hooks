@@ -80,3 +80,24 @@ jobs:
             exit 0
           fi
           npm publish --ignore-scripts --access public
+
+      - name: Publish legacy compatibility shim
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then
+            echo "::warning::NPM_TOKEN secret is not set - skipping legacy shim publish"
+            exit 0
+          fi
+          cd legacy/opencode-claude-hooks
+          version=$(npm pkg get version | tr -d '"')
+          root_version=$(node -p "require('../../package.json').version")
+          if ! npm view "@hamzaabili/opencode-hooks@$root_version" version >/dev/null 2>&1; then
+            echo "::warning::new package version is not available on npm yet (staged?); skipping legacy shim"
+            exit 0
+          fi
+          if npm view "@hamzaabili/opencode-claude-hooks@$version" version >/dev/null 2>&1; then
+            echo "::notice::legacy shim version is already published - skipping"
+            exit 0
+          fi
+          npm publish --ignore-scripts --access public

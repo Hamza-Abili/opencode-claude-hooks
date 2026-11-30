@@ -1,5 +1,7 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { matchesCodexTool } from "./codex/matcher.ts";
+import { mergeCodexDecisions, parseCodexCommandOutput } from "./codex/output.ts";
 import { runCommand } from "./exec.ts";
 import { runHttp } from "./http.ts";
 import { isToolEvent, matchesIf, matchesTool } from "./matcher.ts";
@@ -13,6 +15,7 @@ import {
 import { hookFingerprint, hookSummary, TrustManager } from "./trust.ts";
 import type {
   Decision,
+  DialectID,
   DoctorReport,
   DoctorSource,
   HandlerResult,
@@ -75,6 +78,61 @@ function matcherValue(event: HookEventName, payload: Record<string, unknown>): s
   }
 }
 
+function dialectOf(source: HookSource): DialectID {
+  return source.dialect ?? "claude-code";
+}
+
+const PERMISSION_RANK: Readonly<Record<"allow" | "ask" | "deny", number>> = {
+  allow: 1,
+  ask: 2,
+  deny: 3,
+};
+
+function mergeRunDecisions(runs: readonly RunResult[]): Decision {
+  const decision = emptyDecision();
+  const reasons: string[] = [];
+  for (const run of runs) {
+    const current = run.decision;
+    decision.blocked = decision.blocked || current.blocked;
+    decision.stop = decision.stop || current.stop;
+    decision.retry = decision.retry || current.retry;
+    if (decision.stopReason === undefined && current.stopReason !== undefined) {
+      decision.stopReason = current.stopReason;
+    }
+    if (current.permission !== undefined) {
+      const existing = decision.permission;
+      if (
+        existing === undefined ||
+        PERMISSION_RANK[current.permission] > PERMISSION_RANK[existing]
+      ) {
+        decision.permission = current.permission;
+      }
+    }
+    if (current.updatedInput !== undefined) {
+      if (
+        decision.updatedInput !== undefined &&
+        JSON.stringify(decision.updatedInput) !== JSON.stringify(current.updatedInput)
+      ) {
+        decision.systemMessages.push(
+          "multiple hook dialects rewrote the tool input; the last completed rewrite wins"
+        );
+      }
+      decision.updatedInput = current.updatedInput;
+      decision.updatedInputDialect = current.updatedInputDialect;
+    }
+    decision.additionalContext.push(...current.additionalContext);
+    decision.customInstructions.push(...current.customInstructions);
+    decision.systemMessages.push(...current.systemMessages);
+    if (current.reason !== undefined) reasons.push(current.reason);
+  }
+  if (runs.some((run) => run.event === "Stop" || run.event === "SubagentStop") && decision.stop) {
+    decision.blocked = false;
+  }
+  if (decision.permission === "deny") decision.blocked = true;
+  if (reasons.length > 0) decision.reason = reasons.join("\n");
+  return decision;
+}
+
 async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
@@ -97,6 +155,7 @@ async function mapLimit<T, R>(
 
 export class HookRuntime {
   private readonly trust: TrustManager;
+  private readonly dialects: Set<DialectID>;
   private readonly once = new Set<string>();
   private readonly stops = new Map<string, number>();
   private readonly warnings: string[];
@@ -105,6 +164,7 @@ export class HookRuntime {
 
   constructor(private readonly input: RuntimeInput) {
     this.trust = new TrustManager(input.options, input.host.home, input.host.env, input.host);
+    this.dialects = new Set(input.sources.map((source) => dialectOf(source)));
     this.warnings = [...(input.warnings ?? [])];
     this.unsupportedEvents = [...(input.unsupportedEvents ?? [])];
     this.unsupportedHandlers = [...(input.unsupportedHandlers ?? [])];
@@ -116,6 +176,10 @@ export class HookRuntime {
 
   get sources(): readonly HookSource[] {
     return this.input.sources;
+  }
+
+  hasDialect(dialect: DialectID): boolean {
+    return this.dialects.has(dialect);
   }
 
   pendingTrust(): readonly string[] {
@@ -143,17 +207,26 @@ export class HookRuntime {
   private executions(
     event: HookEventName,
     payload: Record<string, unknown>,
-    scope: RunScope
+    scope: RunScope,
+    dialect: DialectID
   ): Execution[] {
     if (this.input.options.disabledEvents.includes(event)) return [];
     const toolName = typeof payload.tool_name === "string" ? payload.tool_name : undefined;
     const value = matcherValue(event, payload);
     const output: Execution[] = [];
     for (const source of this.input.sources) {
+      if (dialectOf(source) !== dialect) continue;
       if (!this.active(source, scope)) continue;
       for (const entry of source.entries) {
         if (entry.event !== event) continue;
-        if (value !== undefined && !matchesTool(entry.group.matcher, value)) continue;
+        if (
+          value !== undefined &&
+          !(dialect === "codex"
+            ? matchesCodexTool(entry.group.matcher, value)
+            : matchesTool(entry.group.matcher, value))
+        ) {
+          continue;
+        }
         for (const handler of entry.group.hooks) {
           if (handler.if !== undefined) {
             if (!isToolEvent(event) || toolName === undefined) continue;
@@ -232,12 +305,14 @@ export class HookRuntime {
     event: HookEventName,
     payload: Record<string, unknown>,
     scope: RunScope,
+    dialect: DialectID,
     signal?: AbortSignal
   ): Promise<HandlerResult> {
     const started = this.input.host.now?.() ?? Date.now();
     const base = {
       sourceID: execution.source.id,
       sourceLabel: execution.source.label,
+      dialect,
       event,
       handlerType: execution.handler.type,
     } as const;
@@ -315,7 +390,8 @@ export class HookRuntime {
         },
         event
       );
-      const parsed = parseCommandOutput(result);
+      const parsed =
+        dialect === "codex" ? parseCodexCommandOutput(result, event) : parseCommandOutput(result);
       if (parsed.status === "success" && handler.once === true) this.once.add(key);
       let output = parsed.output;
       let message = parsed.message;
@@ -391,16 +467,17 @@ export class HookRuntime {
     };
   }
 
-  async run(
+  private async runOne(
     event: HookEventName,
     payload: Record<string, unknown>,
     scope: RunScope,
+    dialect: DialectID,
     signal?: AbortSignal
   ): Promise<RunResult> {
     const started = this.input.host.now?.() ?? Date.now();
-    const executions = this.executions(event, payload, scope);
+    const executions = this.executions(event, payload, scope, dialect);
     const results = await mapLimit(executions, CONCURRENCY, (execution) =>
-      this.execute(execution, event, payload, scope, signal)
+      this.execute(execution, event, payload, scope, dialect, signal)
     );
 
     const decisionInputs: DecisionInput[] = [];
@@ -425,8 +502,72 @@ export class HookRuntime {
         onFailure,
       });
     }
-    let decision = mergeDecisions(event, decisionInputs);
-    decision = this.guardStop(event, scope.sessionID, decision);
+    const decision =
+      dialect === "codex"
+        ? mergeCodexDecisions(event, decisionInputs)
+        : mergeDecisions(event, decisionInputs, "claude-code");
+    return {
+      event,
+      decision,
+      results,
+      durationMs: (this.input.host.now?.() ?? Date.now()) - started,
+    };
+  }
+
+  /** Claude-only entry point kept for existing hosts and tests. */
+  async run(
+    event: HookEventName,
+    payload: Record<string, unknown>,
+    scope: RunScope,
+    signal?: AbortSignal
+  ): Promise<RunResult> {
+    const started = this.input.host.now?.() ?? Date.now();
+    const result = await this.runOne(event, payload, scope, "claude-code", signal);
+    const decision = this.guardStop(event, scope.sessionID, result.decision);
+    void this.trace(event, scope, result.results, decision, started);
+    return { ...result, decision };
+  }
+
+  /**
+   * Run all enabled dialects for a host event. Each source gets the payload
+   * built for its own dialect; decisions merge with deny > ask > allow and a
+   * Codex `continue: false` winning over a Stop continuation.
+   */
+  async runDialects(
+    events: HookEventName | Partial<Record<DialectID, HookEventName>>,
+    payloads: Partial<Record<DialectID, Record<string, unknown>>>,
+    scope: RunScope,
+    signal?: AbortSignal
+  ): Promise<RunResult> {
+    const started = this.input.host.now?.() ?? Date.now();
+    const selected: Array<{
+      dialect: DialectID;
+      event: HookEventName;
+      payload: Record<string, unknown>;
+    }> = [];
+    for (const dialect of ["claude-code", "codex"] as const) {
+      const payload = payloads[dialect];
+      if (payload === undefined) continue;
+      if (!this.hasDialect(dialect)) continue;
+      const event = typeof events === "string" ? events : events[dialect];
+      if (event === undefined) continue;
+      selected.push({ dialect, event, payload });
+    }
+    if (selected.length === 0) {
+      const event = typeof events === "string" ? events : "SessionStart";
+      return {
+        event,
+        decision: emptyDecision(),
+        results: [],
+        durationMs: (this.input.host.now?.() ?? Date.now()) - started,
+      };
+    }
+    const runs = await Promise.all(
+      selected.map((entry) => this.runOne(entry.event, entry.payload, scope, entry.dialect, signal))
+    );
+    const event = runs[0]?.event ?? "SessionStart";
+    const results = runs.flatMap((result) => result.results);
+    const decision = this.guardStop(event, scope.sessionID, mergeRunDecisions(runs));
     void this.trace(event, scope, results, decision, started);
     return {
       event,
@@ -478,6 +619,7 @@ export class HookRuntime {
       return {
         id: source.id,
         label: source.label,
+        dialect: dialectOf(source),
         scope: source.scope,
         path: source.path,
         trusted,
@@ -538,6 +680,7 @@ export class HookRuntime {
           session: scope.sessionID,
           event,
           source: result.sourceID,
+          dialect: result.dialect,
           handler: result.handlerType,
           status: result.status,
           exitCode: result.exitCode,
@@ -557,7 +700,7 @@ export class HookRuntime {
 
 export function formatReport(report: DoctorReport): string {
   const lines: string[] = [
-    `opencode-claude-hooks ${report.version}`,
+    `opencode-hooks ${report.version}`,
     `directory: ${report.directory}`,
     `trust: ${report.trust}`,
     `sources: ${report.sources.length}`,
@@ -566,7 +709,7 @@ export function formatReport(report: DoctorReport): string {
     const activator =
       source.activator === undefined ? "" : ` [${source.activator.kind}:${source.activator.id}]`;
     lines.push(
-      `- ${source.label}${activator} (${source.scope}, ${source.trusted ? "trusted" : "untrusted"})`,
+      `- ${source.label}${activator} (${source.dialect}, ${source.scope}, ${source.trusted ? "trusted" : "untrusted"})`,
       `  path: ${source.path}`,
       `  events: ${
         Object.entries(source.events)

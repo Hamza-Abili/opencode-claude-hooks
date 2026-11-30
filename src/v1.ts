@@ -1,4 +1,5 @@
 import { homedir } from "node:os";
+import { runHooks } from "./bridge.ts";
 import { parseOptions } from "./options.ts";
 import {
   compactPayload,
@@ -13,7 +14,14 @@ import {
 import { HookRuntime } from "./runtime.ts";
 import { loadOpenCodeSkills } from "./skills.ts";
 import { discover } from "./sources.ts";
-import { claudeToolInput, claudeToolName, opencodeToolInput } from "./tools.ts";
+import {
+  claudeToolInput,
+  claudeToolName,
+  codexToolInput,
+  codexToolName,
+  codexUpdatedInput,
+  opencodeToolInput,
+} from "./tools.ts";
 import type { AdapterEnvironment, Host, RunScope } from "./types.ts";
 import { redact } from "./util.ts";
 
@@ -115,7 +123,7 @@ export async function server(
     directory,
     home,
     env: process.env,
-    status: (message) => console.error(`[opencode-claude-hooks] ${redact(message)}`),
+    status: (message) => console.error(`[opencode-hooks] ${redact(message)}`),
   };
   const runtime = new HookRuntime({
     sources: discovery.sources,
@@ -125,6 +133,7 @@ export async function server(
     unsupportedEvents: discovery.unsupportedEvents,
     unsupportedHandlers: discovery.unsupportedHandlers,
   });
+  const codexEnabled = runtime.hasDialect("codex");
   await runtime.prefetchTrust();
   const sessions = new Map<string, Tracked>();
 
@@ -158,10 +167,18 @@ export async function server(
       const contexts: string[] = [];
       if (!current.started) {
         current.started = true;
-        const started = await runtime.run(
+        const sessionScope = scopeFor(event.sessionID);
+        const startPayload = sessionStartPayload(
           "SessionStart",
-          sessionStartPayload("SessionStart", scopeFor(event.sessionID), directory, "startup"),
-          scopeFor(event.sessionID)
+          sessionScope,
+          directory,
+          "startup"
+        );
+        const started = await runHooks(
+          runtime,
+          "SessionStart",
+          { claude: startPayload, codex: startPayload },
+          sessionScope
         );
         for (const message of started.decision.systemMessages) host.status?.(message);
         if (started.decision.stop) {
@@ -169,16 +186,17 @@ export async function server(
         }
         contexts.push(...started.decision.additionalContext);
       }
-      const result = await runtime.run(
+      const promptScope = scopeFor(event.sessionID);
+      const promptBody = promptPayload("UserPromptSubmit", promptScope, directory, text);
+      const result = await runHooks(
+        runtime,
         "UserPromptSubmit",
-        promptPayload("UserPromptSubmit", scopeFor(event.sessionID), directory, text),
-        scopeFor(event.sessionID)
+        { claude: promptBody, codex: promptBody },
+        promptScope
       );
       for (const message of result.decision.systemMessages) host.status?.(message);
       if (result.decision.stop || result.decision.blocked) {
-        throw new Error(
-          result.decision.stopReason ?? result.decision.reason ?? "blocked by Claude Code hook"
-        );
+        throw new Error(result.decision.stopReason ?? result.decision.reason ?? "blocked by hook");
       }
       contexts.push(...result.decision.additionalContext);
       if (contexts.length > 0) {
@@ -196,21 +214,38 @@ export async function server(
       }
       const claudeName = claudeToolName(event.tool);
       const claudeInput = claudeToolInput(event.tool, output.args, "v1");
-      const result = await runtime.run(
+      const codexName = codexEnabled ? codexToolName(event.tool) : "";
+      const codexInput = codexEnabled ? codexToolInput(event.tool, output.args, "v1") : claudeInput;
+      const toolScope = scopeFor(event.sessionID);
+      const result = await runHooks(
+        runtime,
         "PreToolUse",
-        toolPayload(
-          "PreToolUse",
-          scopeFor(event.sessionID),
-          directory,
-          claudeName,
-          claudeInput,
-          event.callID
-        ),
-        scopeFor(event.sessionID)
+        {
+          claude: toolPayload(
+            "PreToolUse",
+            toolScope,
+            directory,
+            claudeName,
+            claudeInput,
+            event.callID
+          ),
+          ...(codexEnabled
+            ? {
+                codex: toolPayload(
+                  "PreToolUse",
+                  toolScope,
+                  directory,
+                  codexName,
+                  codexInput,
+                  event.callID
+                ),
+              }
+            : {}),
+        },
+        toolScope
       );
       for (const message of result.decision.systemMessages) host.status?.(message);
-      const reason =
-        result.decision.stopReason ?? result.decision.reason ?? "blocked by Claude Code hook";
+      const reason = result.decision.stopReason ?? result.decision.reason ?? "blocked by hook";
       if (
         result.decision.blocked ||
         result.decision.permission === "deny" ||
@@ -220,19 +255,26 @@ export async function server(
         throw new Error(reason);
       }
       if (result.decision.updatedInput !== undefined) {
-        const updated = opencodeToolInput(
-          event.tool,
-          claudeName,
-          result.decision.updatedInput,
-          output.args,
-          "v1"
-        );
+        const updated =
+          result.decision.updatedInputDialect === "codex"
+            ? codexUpdatedInput(codexName, result.decision.updatedInput, output.args)
+            : opencodeToolInput(
+                event.tool,
+                claudeName,
+                result.decision.updatedInput,
+                output.args,
+                "v1"
+              );
         if (updated !== undefined && typeof output.args === "object" && output.args !== null) {
           // V1 retains the original args object, so mutate it instead of
           // replacing the reference.
           Object.assign(output.args, updated);
         } else if (updated === undefined) {
-          host.status?.(`ignored updatedInput for unsupported tool ${claudeName}`);
+          host.status?.(
+            `ignored updatedInput for unsupported tool ${
+              result.decision.updatedInputDialect === "codex" ? codexName : claudeName
+            }`
+          );
         }
       }
     },
@@ -242,32 +284,52 @@ export async function server(
       runtime.noteActivity(event.sessionID);
       const claudeName = claudeToolName(event.tool);
       const claudeInput = claudeToolInput(event.tool, event.args, "v1");
-      const result = await runtime.run(
+      const codexName = codexEnabled ? codexToolName(event.tool) : "";
+      const codexInput = codexEnabled ? codexToolInput(event.tool, event.args, "v1") : claudeInput;
+      const toolScope = scopeFor(event.sessionID);
+      const result = await runHooks(
+        runtime,
         "PostToolUse",
         {
-          ...toolPayload(
-            "PostToolUse",
-            scopeFor(event.sessionID),
-            directory,
-            claudeName,
-            claudeInput,
-            event.callID
-          ),
-          tool_response: output.output,
+          claude: {
+            ...toolPayload(
+              "PostToolUse",
+              toolScope,
+              directory,
+              claudeName,
+              claudeInput,
+              event.callID
+            ),
+            tool_response: output.output,
+          },
+          ...(codexEnabled
+            ? {
+                codex: {
+                  ...toolPayload(
+                    "PostToolUse",
+                    toolScope,
+                    directory,
+                    codexName,
+                    codexInput,
+                    event.callID
+                  ),
+                  tool_response: output.output,
+                },
+              }
+            : {}),
         },
-        scopeFor(event.sessionID)
+        toolScope
       );
       for (const message of result.decision.systemMessages) host.status?.(message);
       if (result.decision.stop) {
         void plugin.client?.session
           ?.abort({ path: { id: event.sessionID } })
           .catch(() => undefined);
-        output.output =
-          result.decision.stopReason ?? result.decision.reason ?? "stopped by Claude Code hook";
+        output.output = result.decision.stopReason ?? result.decision.reason ?? "stopped by hook";
         return;
       }
       if (result.decision.blocked) {
-        output.output = result.decision.reason ?? "blocked by Claude Code hook";
+        output.output = result.decision.reason ?? "blocked by hook";
         return;
       }
       if (result.decision.additionalContext.length > 0) {
@@ -280,10 +342,13 @@ export async function server(
       const current = tracked(event.sessionID);
       if (current.started) return;
       current.started = true;
-      const result = await runtime.run(
+      const sessionScope = scopeFor(event.sessionID);
+      const startPayload = sessionStartPayload("SessionStart", sessionScope, directory, "startup");
+      const result = await runHooks(
+        runtime,
         "SessionStart",
-        sessionStartPayload("SessionStart", scopeFor(event.sessionID), directory, "startup"),
-        scopeFor(event.sessionID)
+        { claude: startPayload, codex: startPayload },
+        sessionScope
       );
       for (const message of result.decision.systemMessages) host.status?.(message);
       if (result.decision.stop) {
@@ -295,10 +360,13 @@ export async function server(
 
     "experimental.session.compacting": async (event, output) => {
       if (typeof event.sessionID !== "string") return;
-      const result = await runtime.run(
+      const compactScope = scopeFor(event.sessionID);
+      const compactBody = compactPayload("PreCompact", compactScope, directory, "auto");
+      const result = await runHooks(
+        runtime,
         "PreCompact",
-        compactPayload("PreCompact", scopeFor(event.sessionID), directory, "auto"),
-        scopeFor(event.sessionID)
+        { claude: compactBody, codex: compactBody },
+        compactScope
       );
       for (const message of result.decision.systemMessages) host.status?.(message);
       const instructions = [
@@ -319,16 +387,19 @@ export async function server(
         current.parentID = typeof info.parentID === "string" ? info.parentID : undefined;
         if (typeof info.agent === "string") current.agent = info.agent;
         if (current.parentID !== undefined) {
-          await runtime.run(
+          const subagentScope = scopeFor(id);
+          const payload = subagentPayload(
             "SubagentStart",
-            subagentPayload(
-              "SubagentStart",
-              scopeFor(id),
-              directory,
-              id,
-              current.agent ?? "general"
-            ),
-            scopeFor(id)
+            subagentScope,
+            directory,
+            id,
+            current.agent ?? "general"
+          );
+          await runHooks(
+            runtime,
+            "SubagentStart",
+            { claude: payload, codex: payload },
+            subagentScope
           );
         }
         return;
@@ -339,34 +410,48 @@ export async function server(
         if (!current.started) return;
         const isChild = current.parentID !== undefined;
         const eventName = isChild ? "SubagentStop" : "Stop";
+        const stopScope = scopeFor(id);
         const payload = isChild
-          ? subagentPayload(eventName, scopeFor(id), directory, id, current.agent ?? "general")
-          : stopPayload(eventName, scopeFor(id), directory, false);
-        const result = await runtime.run(eventName, payload, scopeFor(id));
+          ? subagentPayload(eventName, stopScope, directory, id, current.agent ?? "general")
+          : stopPayload(eventName, stopScope, directory, false);
+        const result = await runHooks(
+          runtime,
+          eventName,
+          { claude: payload, codex: payload },
+          stopScope
+        );
         if (result.decision.blocked || result.decision.stop) {
           host.status?.(`a ${eventName} hook blocked this turn; V1 cannot continue automatically`);
         }
         return;
       }
       if (event.type === "session.deleted") {
-        await runtime.run(
-          "SessionEnd",
-          sessionEndPayload("SessionEnd", scopeFor(id), directory, "other"),
-          scopeFor(id)
-        );
+        const endScope = scopeFor(id);
+        const payload = sessionEndPayload("SessionEnd", endScope, directory, "other");
+        await runHooks(runtime, "SessionEnd", { claude: payload, codex: payload }, endScope);
         sessions.delete(id);
         return;
       }
       if (event.type === "session.compacted") {
-        await runtime.run(
+        const compactScope = scopeFor(id);
+        const compacted = compactPayload("PostCompact", compactScope, directory, "auto");
+        await runHooks(
+          runtime,
           "PostCompact",
-          compactPayload("PostCompact", scopeFor(id), directory, "auto"),
-          scopeFor(id)
+          { claude: compacted, codex: compacted },
+          compactScope
         );
-        await runtime.run(
+        const compactStart = sessionStartPayload(
           "SessionStart",
-          sessionStartPayload("SessionStart", scopeFor(id), directory, "compact"),
-          scopeFor(id)
+          compactScope,
+          directory,
+          "compact"
+        );
+        await runHooks(
+          runtime,
+          "SessionStart",
+          { claude: compactStart, codex: compactStart },
+          compactScope
         );
         return;
       }

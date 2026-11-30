@@ -1,6 +1,6 @@
 import type { ExecResult } from "./exec.ts";
 import type { HttpResult } from "./http.ts";
-import type { Decision, HandlerStatus, HookEventName, RawHookOutput } from "./types.ts";
+import type { Decision, DialectID, HandlerStatus, HookEventName, RawHookOutput } from "./types.ts";
 import { emptyDecision } from "./types.ts";
 import { firstLine } from "./util.ts";
 
@@ -25,7 +25,7 @@ function booleanValue(value: unknown): boolean | undefined {
   return typeof value === "boolean" ? value : undefined;
 }
 
-function stripFences(text: string): string {
+export function stripFences(text: string): string {
   const trimmed = text.trim();
   const fence = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(trimmed);
   return fence === null ? trimmed : (fence[1] ?? "").trim();
@@ -221,7 +221,11 @@ export interface DecisionInput {
  * remaining stop request stops the session. Context strings are concatenated
  * in registration order.
  */
-export function mergeDecisions(event: HookEventName, inputs: readonly DecisionInput[]): Decision {
+export function mergeDecisions(
+  event: HookEventName,
+  inputs: readonly DecisionInput[],
+  dialect: DialectID = "claude-code"
+): Decision {
   const decision = emptyDecision();
   const reasons: string[] = [];
   for (const input of inputs) {
@@ -290,6 +294,7 @@ export function mergeDecisions(event: HookEventName, inputs: readonly DecisionIn
     }
     if (output.updatedInput !== undefined && event === "PreToolUse") {
       decision.updatedInput = { ...(decision.updatedInput ?? {}), ...output.updatedInput };
+      decision.updatedInputDialect = dialect;
     }
     if (output.additionalContext !== undefined && output.additionalContext.length > 0) {
       decision.additionalContext.push(output.additionalContext);

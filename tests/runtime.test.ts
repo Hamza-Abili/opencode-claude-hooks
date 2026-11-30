@@ -707,6 +707,7 @@ describe("HookRuntime decisions", () => {
     await Bun.sleep(10);
     const text = await readTextFile(trace);
     expect(text).toContain("PreToolUse");
+    expect(text).toContain('"dialect":"claude-code"');
     expect(text).not.toContain("sk-abcdefghijklmnopqrstuv");
   });
 
@@ -764,6 +765,6 @@ describe("HookRuntime decisions", () => {
     expect(report.sources).toHaveLength(1);
     expect(report.sources[0]?.label).toBe("project settings");
     expect(report.sources[0]?.events.Stop).toBe(1);
-    expect(runtime.describe()).toContain("opencode-claude-hooks");
+    expect(runtime.describe()).toContain("opencode-hooks");
   });
 });

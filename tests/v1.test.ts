@@ -4,10 +4,15 @@ import { readTextFile } from "../src/util.ts";
 import { server } from "../src/v1.ts";
 import { tempDir, writeJson, writeText } from "./helpers.ts";
 
-async function setup(settings: unknown, options: Record<string, unknown> = { trust: "all" }) {
+async function setup(
+  settings: unknown,
+  options: Record<string, unknown> = { trust: "all" },
+  codex?: unknown
+) {
   const directory = await tempDir("och-v1-");
   const home = join(directory, "home");
   await writeJson(join(directory, ".claude", "settings.json"), settings);
+  if (codex !== undefined) await writeJson(join(directory, ".codex", "hooks.json"), codex);
   const hooks = await server({ directory }, options, { home });
   return { hooks, directory };
 }
@@ -101,6 +106,78 @@ describe("V1 adapter", () => {
         { args: { command: "rm -rf /" } }
       )
     ).rejects.toThrow("no");
+  });
+
+  test("runs Codex PreToolUse deny and PostToolUse replacement", async () => {
+    const { hooks } = await setup(
+      {},
+      { trust: "all", dialects: ["codex"], codexSources: [".codex"] },
+      {
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "^Bash$",
+              hooks: [
+                {
+                  type: "command",
+                  command:
+                    'printf \'%s\' \'{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"codex no"}}\'',
+                },
+              ],
+            },
+          ],
+          PostToolUse: [
+            {
+              matcher: "^Bash$",
+              hooks: [
+                {
+                  type: "command",
+                  command: 'printf \'%s\' \'{"decision":"block","reason":"replace"}\'',
+                },
+              ],
+            },
+          ],
+        },
+      }
+    );
+    await expect(
+      hooks["tool.execute.before"]?.(
+        { tool: "bash", sessionID: "s", callID: "c" },
+        { args: { command: "rm -rf /" } }
+      )
+    ).rejects.toThrow("codex no");
+    const output = { title: "t", output: "original", metadata: {} };
+    await hooks["tool.execute.after"]?.(
+      { tool: "bash", sessionID: "s", callID: "c", args: { command: "ls" } },
+      output
+    );
+    expect(output.output).toBe("replace");
+  });
+
+  test("applies Codex updatedInput to Bash arguments", async () => {
+    const { hooks } = await setup(
+      {},
+      { trust: "all", dialects: ["codex"], codexSources: [".codex"] },
+      {
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "^Bash$",
+              hooks: [
+                {
+                  type: "command",
+                  command:
+                    'printf \'%s\' \'{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"command":"echo codex"}}}\'',
+                },
+              ],
+            },
+          ],
+        },
+      }
+    );
+    const args: Record<string, unknown> = { command: "ls", timeout: 10 };
+    await hooks["tool.execute.before"]?.({ tool: "bash", sessionID: "s", callID: "c" }, { args });
+    expect(args).toEqual({ command: "echo codex", timeout: 10 });
   });
 
   test("applies updatedInput", async () => {

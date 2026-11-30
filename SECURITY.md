@@ -2,8 +2,8 @@
 
 ## The trust boundary
 
-Claude Code hooks are scripts, HTTP calls, or model prompts that run at agent
-lifecycle points. A command hook has the same filesystem, process, and network
+Claude Code and Codex hooks are scripts, HTTP calls, or model prompts that run at
+agent lifecycle points. A command hook has the same filesystem, process, and network
 access as the user running OpenCode. **The plugin does not sandbox hooks.** It
 decides whether a hook is trusted, constrains its resources, and translates its
 decision; it cannot make untrusted code safe.
@@ -13,9 +13,10 @@ committed to a repository you do not control.
 
 ## Defaults
 
-- `trust: "user"` trusts hooks from `~/.claude/settings.json` and the managed
-  settings file. Project, local, plugin, skill and agent hooks are untrusted
-  until approved.
+- `trust: "user"` trusts hooks from `~/.claude/settings.json`, the Claude
+  managed settings file and the default `~/.codex/hooks.json`. Project, local,
+  plugin, skill, agent, custom `CODEX_HOME` and explicit Codex project hooks are
+  untrusted until approved.
 - `trust: "prompt"` asks through OpenCode's permission UI before the first run
   of each hook (V2). A permission `evaluate` hook raises every `claude_hook`
   action to `ask` without downgrading an existing `deny`, so a permissive `*`
@@ -48,7 +49,10 @@ SYSTEMROOT WINDIR COMSPEC PATHEXT PWD  (+ LC_*)
 ```
 
 The plugin adds `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`,
-`CLAUDE_PLUGIN_DATA` and `CLAUDE_HOOK_EVENT`. API keys, cloud credentials and
+`CLAUDE_PLUGIN_DATA` and `CLAUDE_HOOK_EVENT` for Claude. Codex command hooks
+use the same allowlist; `PLUGIN_ROOT`/`PLUGIN_DATA` and the Claude-compatible
+plugin variables are set only when a plugin source supplies them. Codex plugin
+discovery is not implemented in this release. API keys, cloud credentials and
 provider tokens are therefore not passed accidentally. `inheritEnv: true`
 removes this protection; `env` adds specific values.
 
@@ -91,8 +95,17 @@ user can read.
 ## Known limitations
 
 - Command hooks are not sandboxed.
-- `mcp_tool` and `agent` handlers are not executed.
-- `Setup` and `PermissionRequest` are not emitted.
+- `mcp_tool` and `agent` handlers are not executed for either dialect.
+- Claude `Setup` and `PermissionRequest` are not emitted.
+- Codex `PermissionRequest`, `PreModelRequest`, `PostModelRequest` and
+  `Interrupt` are not emitted. Codex inline `config.toml` hooks, managed inline
+  hooks, plugins and async delivery are not implemented. Managed
+  `requirements.toml`/`config.toml` policy and managed system `hooks.json` are
+  read; unreadable policy files and managed inline hooks fail closed.
+- Codex `apply_patch` hook input is synthesised from OpenCode edit arguments and
+  is approximate; `updatedInput` rewrites for `apply_patch` are not applied.
+- Codex matchers use JavaScript `RegExp`; Rust-specific regex constructs are
+  not guaranteed.
 - V1 has no interactive trust prompt; project hooks stay untrusted unless
   listed in `trusted`.
 - V1 `ask` decisions are denied because the legacy API cannot prompt from that
@@ -105,7 +118,7 @@ user can read.
 ## Reporting
 
 Open a private security advisory on GitHub:
-<https://github.com/Hamza-Abili/opencode-claude-hooks/security/advisories/new>
+<https://github.com/Hamza-Abili/opencode-hooks/security/advisories/new>
 
 Do not include live credentials in a report. A minimal reproduction with fake
 values is enough.

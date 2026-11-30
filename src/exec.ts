@@ -46,7 +46,7 @@ export interface ExecInput {
 }
 
 function substitute(value: string, source: HookSource, cwd: string, event: string): string {
-  return value
+  let output = value
     .split("${CLAUDE_PROJECT_DIR}")
     .join(cwd)
     .split("${CLAUDE_PLUGIN_ROOT}")
@@ -55,6 +55,14 @@ function substitute(value: string, source: HookSource, cwd: string, event: strin
     .join(source.pluginData ?? "")
     .split("${CLAUDE_HOOK_EVENT}")
     .join(event);
+  if (source.dialect === "codex") {
+    output = output
+      .split("${PLUGIN_ROOT}")
+      .join(source.pluginRoot ?? "")
+      .split("${PLUGIN_DATA}")
+      .join(source.pluginData ?? "");
+  }
+  return output;
 }
 
 /** Build the environment a hook receives. Ambient secrets are excluded by default. */
@@ -73,10 +81,21 @@ export function hookEnvironment(input: ExecInput, event: string): Record<string,
     }
   }
   for (const [key, value] of Object.entries(input.options.env)) output[key] = value;
-  output.CLAUDE_PROJECT_DIR = input.cwd;
-  output.CLAUDE_HOOK_EVENT = event;
-  if (input.source.pluginRoot !== undefined) output.CLAUDE_PLUGIN_ROOT = input.source.pluginRoot;
-  if (input.source.pluginData !== undefined) output.CLAUDE_PLUGIN_DATA = input.source.pluginData;
+  if (input.source.dialect === "codex") {
+    if (input.source.pluginRoot !== undefined) {
+      output.PLUGIN_ROOT = input.source.pluginRoot;
+      output.CLAUDE_PLUGIN_ROOT = input.source.pluginRoot;
+    }
+    if (input.source.pluginData !== undefined) {
+      output.PLUGIN_DATA = input.source.pluginData;
+      output.CLAUDE_PLUGIN_DATA = input.source.pluginData;
+    }
+  } else {
+    output.CLAUDE_PROJECT_DIR = input.cwd;
+    output.CLAUDE_HOOK_EVENT = event;
+    if (input.source.pluginRoot !== undefined) output.CLAUDE_PLUGIN_ROOT = input.source.pluginRoot;
+    if (input.source.pluginData !== undefined) output.CLAUDE_PLUGIN_DATA = input.source.pluginData;
+  }
   output.PWD = input.cwd;
   return output;
 }
@@ -112,16 +131,23 @@ async function killTree(pid: number | undefined): Promise<void> {
  * the runtime only sees a bounded, structured result.
  */
 export async function runCommand(input: ExecInput, event: string): Promise<ExecResult> {
-  const command = substitute(input.handler.command, input.source, input.cwd, event);
+  const handlerCommand =
+    process.platform === "win32" && input.handler.commandWindows !== undefined
+      ? input.handler.commandWindows
+      : input.handler.command;
+  const command = substitute(handlerCommand, input.source, input.cwd, event);
   const args = input.handler.args?.map((arg) => substitute(arg, input.source, input.cwd, event));
   const env = hookEnvironment(input, event);
   const cwd = commandCwd(input);
   const maxBytes = input.options.maxOutputBytes;
-  const timeoutMs =
-    Math.min(
-      input.handler.timeout ?? input.options.defaultTimeoutSec,
-      input.options.maxTimeoutSec
-    ) * 1000;
+  const codexSessionEnd = input.source.dialect === "codex" && event === "SessionEnd";
+  const defaultTimeoutSec = codexSessionEnd
+    ? Math.min(1, input.options.maxTimeoutSec)
+    : input.options.defaultTimeoutSec;
+  const maxTimeoutSec = codexSessionEnd
+    ? Math.min(3, input.options.maxTimeoutSec)
+    : input.options.maxTimeoutSec;
+  const timeoutMs = Math.min(input.handler.timeout ?? defaultTimeoutSec, maxTimeoutSec) * 1000;
 
   let executable: string;
   let argv: string[];

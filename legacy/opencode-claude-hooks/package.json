@@ -1,0 +1,40 @@
+{
+  "name": "@hamzaabili/opencode-claude-hooks",
+  "version": "0.2.0",
+  "description": "Compatibility shim for @hamzaabili/opencode-hooks. Install the new package for Claude Code + Codex hook support.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Hamza-Abili",
+  "homepage": "https://github.com/Hamza-Abili/opencode-hooks#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Hamza-Abili/opencode-hooks.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Hamza-Abili/opencode-hooks/issues"
+  },
+  "main": "./index.ts",
+  "types": "./index.ts",
+  "bin": {
+    "opencode-claude-hooks": "./bin/opencode-claude-hooks.mjs"
+  },
+  "oc-plugin": [
+    "server"
+  ],
+  "exports": {
+    ".": "./index.ts",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.ts",
+    "bin/opencode-claude-hooks.mjs",
+    "README.md"
+  ],
+  "dependencies": {
+    "@hamzaabili/opencode-hooks": "0.2.0"
+  },
+  "engines": {
+    "bun": ">=1.1.0",
+    "opencode": ">=1.19.5 <2 || >=2.2.1"
+  }
+}

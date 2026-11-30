@@ -1,37 +1,39 @@
-# opencode-claude-hooks
+# opencode-hooks
 
-[![CI](https://github.com/Hamza-Abili/opencode-claude-hooks/actions/workflows/ci.yml/badge.svg)](https://github.com/Hamza-Abili/opencode-claude-hooks/actions/workflows/ci.yml)
-[![npm](https://img.shields.io/npm/v/%40hamzaabili%2Fopencode-claude-hooks)](https://www.npmjs.com/package/@hamzaabili/opencode-claude-hooks)
-[![npm downloads](https://img.shields.io/npm/dt/%40hamzaabili%2Fopencode-claude-hooks)](https://www.npmjs.com/package/@hamzaabili/opencode-claude-hooks)
-[![GitHub stars](https://img.shields.io/github/stars/Hamza-Abili/opencode-claude-hooks?style=social)](https://github.com/Hamza-Abili/opencode-claude-hooks/stargazers)
+[![CI](https://github.com/Hamza-Abili/opencode-hooks/actions/workflows/ci.yml/badge.svg)](https://github.com/Hamza-Abili/opencode-hooks/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/%40hamzaabili%2Fopencode-hooks)](https://www.npmjs.com/package/@hamzaabili/opencode-hooks)
+[![npm downloads](https://img.shields.io/npm/dt/%40hamzaabili%2Fopencode-hooks)](https://www.npmjs.com/package/@hamzaabili/opencode-hooks)
+[![GitHub stars](https://img.shields.io/github/stars/Hamza-Abili/opencode-hooks?style=social)](https://github.com/Hamza-Abili/opencode-hooks/stargazers)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-**Run your Claude Code hooks natively in OpenCode V1 and V2.**
+**Run Claude Code and Codex hooks natively in OpenCode V1 and V2.**
 
-`opencode-claude-hooks` reads the Claude Code configuration you already have
-(`.claude/settings.json`, `settings.local.json`, `~/.claude/settings.json`,
-enabled plugin hooks, skill and subagent frontmatter) and executes it at the
-matching OpenCode lifecycle point. No wrapper binary, no generated files, no
-daemon, zero runtime dependencies.
+`opencode-hooks` reads the native configuration you already use — Claude Code
+settings, plugins, skills and subagent frontmatter, and Codex `hooks.json` — and
+executes it at the matching OpenCode lifecycle point. One package, two dialects,
+no wrapper binary, no daemon, zero runtime dependencies.
 
 ```text
-Claude Code settings  ─┐
-Claude plugin hooks   ─┼─▶  discovery ─▶ trust ─▶ execute ─▶ decision
-Skill/agent frontmatter┘                                    │
-                                                   OpenCode hooks
+Claude Code settings / plugins / skills ─┐
+                                          ├─▶ discovery ─▶ trust ─▶ execute ─▶ decision
+Codex hooks.json                         ─┘                                      │
+                                                                          OpenCode hooks
 ```
+
+The previous package name, `@hamzaabili/opencode-claude-hooks`, is retained for
+existing Claude-only installs. New installs should use
+`@hamzaabili/opencode-hooks`.
 
 ## Why
 
-Claude Code hooks are small, useful, and already written: block `rm -rf`, run a
-formatter after edits, inject project context at session start, validate a
-prompt, stop a turn until tests pass. Moving to OpenCode should not mean
-rewriting them.
+Hooks are small, useful, and already written: block `rm -rf`, run a formatter
+after edits, inject project context at session start, validate a prompt, stop a
+turn until tests pass. Moving between harnesses should not mean rewriting them.
 
-The existing bridge ecosystem covers commands, agents and skills, or provider
-auth, but not the hook runtime. This plugin is the missing layer, with the
-safety rails a hook runner needs: explicit trust, timeouts, output limits,
-environment minimisation, and an honest compatibility report.
+Most compatibility packages cover commands, agents, skills or provider auth,
+but not the hook runtime. This plugin is the missing layer, with the safety rails
+a hook runner needs: explicit trust, timeouts, output limits, environment
+minimisation, and an honest compatibility report.
 
 ## Install
 
@@ -42,7 +44,7 @@ environment minimisation, and an honest compatibility report.
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "@hamzaabili/opencode-claude-hooks",
+      "package": "@hamzaabili/opencode-hooks",
       "options": { "trust": "user" }
     }
   ]
@@ -56,22 +58,22 @@ V1 uses the legacy `plugin` list (singular) and the same package:
 ```jsonc
 {
   "plugin": [
-    ["@hamzaabili/opencode-claude-hooks", { "trust": "user" }]
+    ["@hamzaabili/opencode-hooks", { "trust": "user" }]
   ]
 }
 ```
 
 V2 requires OpenCode **2.2.1 or newer** (the first release with the
-`experimental.idle` hook used for Stop/SubagentStop) and is tested on 2.4.2;
+`experimental.idle` hook used for Stop/SubagentStop) and is tested on 2.4.3;
 V1 requires 1.19.5 or newer. Windows is not tested; use WSL.
 
 Restart OpenCode. The plugin logs:
 
 ```text
-[opencode-claude-hooks] ready (sources=2, trust=user)
+[opencode-hooks] ready (sources=2, trust=user)
 ```
 
-It then runs hooks from:
+Claude Code discovery is unchanged and enabled by default. It reads:
 
 - `~/.claude/settings.json`
 - `<project>/.claude/settings.json`
@@ -82,7 +84,66 @@ It then runs hooks from:
 - Claude subagent frontmatter (`~/.claude/agents`, `.claude/agents`)
 - OpenCode skills with `hooks:` frontmatter (V2 registry, V1 filesystem scan)
 
+### Codex
+
+Codex support is opt-in so upgrading a Claude-only install never starts a new
+set of hooks by surprise.
+
+Enable Codex user hooks (`$CODEX_HOME/hooks.json` or `~/.codex/hooks.json`):
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "@hamzaabili/opencode-hooks",
+      "options": {
+        "trust": "user",
+        "dialects": ["claude-code", "codex"]
+      }
+    }
+  ]
+}
+```
+
+Add project or system sources explicitly:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "@hamzaabili/opencode-hooks",
+      "options": {
+        "trust": "user",
+        "dialects": ["claude-code", "codex"],
+        "codexSources": [".codex", "/etc/codex/hooks.json"]
+      }
+    }
+  ]
+}
+```
+
+Codex project hooks are untrusted by default, like Claude project hooks. A
+directory source looks for `hooks.json` and `.codex/hooks.json`. Inline
+`[hooks]` in `config.toml` and inline managed hooks in `requirements.toml` are
+reported as unsupported. Codex plugin discovery and Windows are not
+implemented; `commandWindows` is parsed but only used on Windows.
+
+The bridge's trust store is not Codex's native `/hooks` review. `trust: "user"`
+trusts the default user/managed sources for both dialects; project sources,
+custom `CODEX_HOME` locations and explicit cross-project `codexSources` require
+an explicit fingerprint or `trust: "prompt"`.
+
+Managed policy is read from the platform managed root (`/etc/codex` by default),
+including `requirements.toml` and `config.toml`; managed system `hooks.json` is
+considered whenever Codex is active, including `codexSources`-only installs. `features.hooks = false`
+disables Codex sources, and `allow_managed_hooks_only = true` loads only the
+managed `hooks.json`. Managed inline hooks and unreadable managed policy files
+fail closed (no Codex sources loaded); Codex plugin discovery and Windows are
+not implemented.
+
 ## Quick start
+
+### Claude Code
 
 Keep your existing hook:
 
@@ -128,11 +189,39 @@ OpenCode now blocks the same command, with the same reason shown to the model.
 `systemMessage` work as documented by Claude Code. `suppressOutput` is parsed
 but has no effect in OpenCode.
 
+### Codex
+
+Keep your existing `~/.codex/hooks.json`:
+
+```json
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^Bash$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ~/.codex/hooks/block_rm.py"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+Codex matchers are regular expressions. `apply_patch` also matches `Edit` and
+`Write`. The hook receives Codex-shaped JSON on stdin with
+`session_id`, `cwd`, `hook_event_name`, `tool_name`, `tool_input`,
+`tool_use_id` and `permission_mode`; `transcript_path` is `null` because the
+bridge does not fabricate a Codex transcript.
+
 ## Compatibility
 
-### Events
+### Claude Code events
 
-| Claude event | V2 | V1 | Notes |
+| Event | V2 | V1 | Notes |
 | --- | --- | --- | --- |
 | `SessionStart` | yes | yes | Context is injected before the first model call. |
 | `UserPromptSubmit` | yes | yes | Can add context or block; V1 blocks by throwing before the turn. |
@@ -148,40 +237,59 @@ but has no effect in OpenCode.
 | `Notification` | yes | partial | Permission requests; V1 shape is limited. |
 | `StopFailure` | yes | yes | Observational. |
 
-Recognised but **not** executed: `Setup`, `PermissionRequest`,
-`UserPromptExpansion`, `PermissionDenied`, `PostToolBatch`, `MessageDisplay`,
-`TaskCreated`, `TaskCompleted`, `TeammateIdle`, `InstructionsLoaded`,
-`ConfigChange`, `CwdChanged`, `DirectoryAdded`, `FileChanged`,
-`WorktreeCreate`, `WorktreeRemove`, `PreModelSwitch`, `PostModelSwitch`,
-`Elicitation`, `ElicitationResult`. The doctor lists them explicitly; they are
-never silently dropped.
+Claude events recognised but **not** executed: `Setup`,
+`PermissionRequest`, `UserPromptExpansion`, `PermissionDenied`,
+`PostToolBatch`, `MessageDisplay`, `TaskCreated`, `TaskCompleted`,
+`TeammateIdle`, `InstructionsLoaded`, `ConfigChange`, `CwdChanged`,
+`DirectoryAdded`, `FileChanged`, `WorktreeCreate`, `WorktreeRemove`,
+`PreModelSwitch`, `PostModelSwitch`, `Elicitation`, `ElicitationResult`. The
+doctor lists them explicitly; they are never silently dropped.
+
+### Codex events
+
+| Event | V2 | V1 | Notes |
+| --- | --- | --- | --- |
+| `SessionStart` | yes | yes | Context is injected before the first model call. Only `startup` and `compact` sources are emitted; `resume`/`clear`/`fork` matchers never run. |
+| `UserPromptSubmit` | yes | yes | Can add context or block. |
+| `PreToolUse` | yes | yes | Deny, allow and `updatedInput` for `Bash`/MCP; `apply_patch` input is approximate. |
+| `PostToolUse` | yes | partial | Context and result replacement; `continue: false` replaces the result and continues. V1 `tool.execute.after` is success-only, so failed Bash calls are not covered. |
+| `Stop` | yes | partial | V2 continues with a synthetic message; V1 only observes. |
+| `SubagentStart` | partial | partial | Child-session mapping is best-effort; V2 does not inject the hook's `additionalContext`. |
+| `SubagentStop` | yes | partial | V1 observes; V2 can continue. |
+| `PreCompact` | yes | yes | Context is added to the compaction prompt; cancellation is not wired. |
+| `PostCompact` | yes | yes | Observational. |
+| `SessionEnd` | yes | yes | Fired on session deletion; Codex's 1s/3s timeout clamp is applied. |
+
+Codex events recognised but **not** executed: `PermissionRequest`,
+`PreModelRequest`, `PostModelRequest`, `Interrupt`. `mcp_tool` handlers are
+parsed and reported but not dispatched. `prompt`/`agent` handlers are skipped
+by Codex itself and are reported here too. Codex has no HTTP handler.
 
 ### Handler types
 
-| Type | Status | Notes |
-| --- | --- | --- |
-| `command` | yes | Shell or exec form (`args`), `timeout`, `statusMessage`, `once`, `async`, `onFailure`, `if`. JSON on stdin. |
-| `http` | yes | POST JSON, header env interpolation, host allowlist, no redirects, `timeout`, `statusMessage`. |
-| `prompt` | V2 only | Opt-in with `allowPromptHooks`; native `{ok, reason, impossible}` schema; `timeout` (30s default), `statusMessage`; uses `ctx.experimental.generate.text`. |
-| `mcp_tool` | no | Needs an MCP tool dispatcher that the plugin API does not expose. |
-| `agent` | no | Needs a nested agent runner. |
-
-`async` hooks run in the background but cannot wake the model (`asyncRewake`
-is accepted and ignored). `once` is honoured in memory for the plugin process.
+| Type | Claude | Codex | Notes |
+| --- | --- | --- | --- |
+| `command` | yes | yes | JSON on stdin, exit code 2, timeout, `statusMessage`. Claude also supports `args`, `shell`, `once`, `async`, `onFailure` and `if`. Codex `async` runs synchronously with a warning; `commandWindows` is Windows-only. |
+| `http` | yes | no | Claude only: POST JSON, header env interpolation, host allowlist, no redirects. |
+| `prompt` | V2 only | no | Claude opt-in with `allowPromptHooks`; Codex parses but does not execute it. |
+| `mcp_tool` | no | no | Both report it as unsupported; it needs an MCP dispatcher the plugin API does not expose. |
+| `agent` | no | no | Needs a nested agent runner. |
 
 ## Doctor
 
-V2 exposes a `claude_hooks_status` tool and a `/claude-hooks` command. The same
-report is available without OpenCode:
+V2 exposes a `claude_hooks_status` tool and a `/claude-hooks` command. The names
+are retained for compatibility and report both dialects. The same report is
+available without OpenCode:
 
 ```sh
-npx @hamzaabili/opencode-claude-hooks doctor
-npx @hamzaabili/opencode-claude-hooks doctor --json --directory ./repo
+npx @hamzaabili/opencode-hooks doctor
+npx @hamzaabili/opencode-hooks doctor --json --directory ./repo
+npx @hamzaabili/opencode-hooks doctor --dialect codex --codex-source ./.codex
 ```
 
-It lists every source, scope, trust state, event/handler count, unsupported
-entries, and untrusted fingerprints. V1 has no dynamic command/tool registry,
-so use the CLI for the same report.
+It lists every source, dialect, scope, trust state, event/handler count,
+unsupported entries, and untrusted fingerprints. V1 has no dynamic command/tool
+registry, so use the CLI for the same report.
 
 ## Options
 
@@ -189,20 +297,22 @@ so use the CLI for the same report.
 | --- | --- | --- |
 | `trust` | `"user"` | `user` trusts user/managed settings; `all` trusts everything; `none` only trusts `trusted`; `prompt` raises `claude_hook` permission checks to `ask` through an evaluate hook (V2), never downgrading an existing `deny`. |
 | `trusted` | `[]` | Trusted hook fingerprints or source IDs. |
-| `trustFile` | `~/.config/opencode/claude-hooks-trust.json` | Trust store, written atomically with mode `0600`. `XDG_CONFIG_HOME` is not used, so a repository `.env` cannot relocate it. |
-| `managedSettings` | system path | Explicit managed settings file; must be outside the project. |
-| `sources` | `[]` | Extra settings files or directories. |
+| `trustFile` | `~/.config/opencode/claude-hooks-trust.json` | Trust store, written atomically with mode `0600`. The legacy filename is kept so existing approvals survive the rename. `XDG_CONFIG_HOME` is not used, so a repository `.env` cannot relocate it. |
+| `dialects` | `["claude-code"]` | Enabled native dialects. Add `"codex"` to auto-discover Codex user hooks. `codexSources` enables Codex even when this list is Claude-only. |
+| `codexSources` | `[]` | Explicit Codex `hooks.json` files or project directories. Project hooks stay untrusted by default. |
+| `managedSettings` | system path | Explicit Claude managed settings file; must be outside the project. |
+| `sources` | `[]` | Extra Claude settings files or directories. |
 | `plugins` | `[]` | Extra Claude plugin directories. |
 | `disabledEvents` | `[]` | Events to skip entirely. |
-| `allowHttpHooks` | `true` | Disable HTTP hooks. |
-| `allowPromptHooks` | `false` | Enable prompt hooks (they spend model tokens). |
+| `allowHttpHooks` | `true` | Disable Claude HTTP hooks. |
+| `allowPromptHooks` | `false` | Enable Claude prompt hooks (they spend model tokens). |
 | `httpAllowlist` | `[]` | Allowed hostnames (supports `*`); empty allows any host. |
 | `inheritEnv` | `false` | Pass the full process environment to command hooks. |
 | `env` | `{}` | Extra environment variables. |
-| `defaultTimeoutSec` | `600` | Default per-hook timeout; prompt hooks are capped at 30s unless a per-hook `timeout` is set. |
+| `defaultTimeoutSec` | `600` | Default per-hook timeout; prompt hooks are capped at 30s unless a per-hook `timeout` is set. Codex `SessionEnd` defaults to 1s and is clamped to 3s. |
 | `maxTimeoutSec` | `3600` | Hard timeout ceiling. |
 | `maxOutputBytes` | `1048576` | stdout/stderr/HTTP body cap. |
-| `promptModel` | selected model | Model used by prompt hooks, as `provider/model`. |
+| `promptModel` | selected model | Model used by Claude prompt hooks, as `provider/model`. |
 | `trace` | unset | Opt-in JSONL trace path (no payloads or command text; messages redacted). |
 | `maxStopContinuations` | `3` | Stop-hook loop guard per session. |
 
@@ -214,38 +324,89 @@ run; the plugin cannot sandbox it.
 
 The plugin still applies several boundaries:
 
-- **Project hooks are untrusted by default.** `trust: "user"` trusts only
-  user and managed settings. Project, local, plugin, skill and agent hooks
-  need an explicit fingerprint. `trust: "prompt"` asks through OpenCode's
-  permission UI (V2) and stores the approval with mode `0600`.
-- **Fingerprints cover behaviour.** Command, args, shell, URL, headers,
-  prompt, model and `if` rule are hashed; changing any of them requires a new
-  approval. Presentation fields (`timeout`, `statusMessage`, `once`) do not.
+- **Project hooks are untrusted by default.** `trust: "user"` trusts only user
+  and managed settings. Project, local, plugin, skill, agent and explicit Codex
+  project hooks need an explicit fingerprint. `trust: "prompt"` asks through
+  OpenCode's permission UI (V2) and stores the approval with mode `0600`.
+- **Fingerprints cover behaviour.** Command, args, shell, URL, headers, prompt,
+  model and `if` rule are hashed; changing any of them requires a new approval.
+  Presentation fields (`timeout`, `statusMessage`, `once`) do not. The legacy
+  trust filename is retained so Claude approvals survive the upgrade.
 - **No ambient secrets.** Command hooks receive a small allowlist (`PATH`,
   `HOME`, `USER`, `LANG`, `TERM`, `TMPDIR`, locale variables) plus
   `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT`, `CLAUDE_PLUGIN_DATA` and
-  `CLAUDE_HOOK_EVENT`. `inheritEnv: true` is an explicit opt-out.
+  `CLAUDE_HOOK_EVENT` for Claude. Codex hooks receive `PLUGIN_ROOT` and
+  `PLUGIN_DATA` (plus the Claude-compatible plugin variables) and no ambient
+  secrets. `inheritEnv: true` is an explicit opt-out.
 - **Bounded execution.** Timeouts kill the process group, output is capped,
   HTTP redirects are disabled, and HTTP hosts can be allowlisted.
-- **No raw output logging.** Trace entries contain event, source, status,
-  exit code, duration and a redacted one-line message. Raw hook stdout/stderr
-  is not logged. Explicit `systemMessage` values are printed to stderr after
-  redaction on the lifecycle paths that surface them.
+- **No raw output logging.** Trace entries contain event, dialect, source,
+  status, exit code, duration and a redacted one-line message. Raw hook
+  stdout/stderr is not logged.
 
 Read [SECURITY.md](SECURITY.md) before enabling hooks from a repository you do
 not control.
 
-## Differences from Claude Code
+## Differences from Claude Code and Codex
 
-- `transcript_path` is an empty string: OpenCode has no Claude transcript file.
+- `transcript_path` is an empty string for Claude and `null` for Codex: the
+  bridge does not fabricate a native transcript.
 - `permission_mode` is `plan` for the plan agent and `default` otherwise.
-- `Setup` and `PermissionRequest` have no faithful OpenCode equivalent.
+- Claude `Setup` and `PermissionRequest` have no faithful OpenCode equivalent.
   A PreToolUse `ask` decision opens the normal OpenCode permission prompt.
-- `mcp_tool` and `agent` handlers are reported as unsupported.
+- Codex `PermissionRequest`, `PreModelRequest`, `PostModelRequest` and
+  `Interrupt` are reported as unsupported.
+- Codex `mcp_tool` handlers are reported as unsupported; `prompt`/`agent` are
+  parsed but not executed by Codex itself.
+- Codex inline `[hooks]` in `config.toml`, managed inline hooks, plugin
+  discovery and async background delivery are not implemented; Windows is not
+  tested.
+- Codex `apply_patch` input is synthesised from OpenCode's structured edit
+  arguments. Hooks that only match the tool or file path work; hooks that parse
+  the complete patch should treat it as approximate. `updatedInput` rewrites for
+  `apply_patch` are not applied.
+- Codex `model` and `turn_id` are not projected yet; hooks that require them
+  should use Claude or wait for a later release. `additionalContextLimit` is not
+  applied; the bridge's `maxOutputBytes` cap applies instead. Codex
+  `suppressOutput` is rejected on `PreToolUse`/`PostToolUse` and parsed but
+  ignored on the common lifecycle events where Codex accepts it.
+- Codex matchers use JavaScript `RegExp`; the common Rust-regex forms work, but
+  Rust-specific constructs are not guaranteed.
+- Codex command hooks run through `/bin/sh -c` with the bridge's environment
+  allowlist; login-shell startup files are not sourced.
+- Codex tool names outside `Bash`, `apply_patch` and MCP tools are passed
+  through with OpenCode's names; matchers for Codex-only function names may not
+  fire.
+- When Claude and Codex hooks both rewrite the same `PreToolUse` input, the
+  last completed rewrite wins and the conflict is surfaced as a system message.
 - Prompt hooks are opt-in and use an OpenCode model, not Claude.
 - `asyncRewake` cannot wake the model; use a synchronous hook when the result
   must affect the turn.
-- V1 cannot continue a Stop/SubagentStop hook or prompt for trust; see the matrix above.
+- V1 cannot continue a Stop/SubagentStop hook or prompt for trust; see the
+  matrices above.
+
+## Migration from `opencode-claude-hooks`
+
+The old package continues to work for Claude-only installs. To get Codex
+support and the new name:
+
+1. Replace `@hamzaabili/opencode-claude-hooks` with
+   `@hamzaabili/opencode-hooks` in `opencode.json`.
+2. Keep the same `trust`/`trusted` options. The trust store path is unchanged,
+   so reviewed hooks do not need to be approved again.
+3. Add `"dialects": ["claude-code", "codex"]` and/or `codexSources` when you
+   want Codex hooks.
+4. The plugin id changes from `opencode-claude-hooks` to `opencode-hooks`; the
+   `claude_hooks_status` tool and `/claude-hooks` command keep their names.
+
+## Related projects
+
+- [j-256/opencode-harness-hooks](https://github.com/j-256/opencode-harness-hooks) —
+  independent, experimental AGPL-3.0-only engine for Claude Code and Codex
+  hooks. It is a v0 and not ready for use; its conformance catalog is a useful
+  reference for protocol cases.
+- [magarcia/opencode-claude-hooks](https://github.com/magarcia/opencode-claude-hooks) —
+  older V1-era Claude Code hook bridge.
 
 ## Other OpenCode plugins by the same author
 
@@ -258,13 +419,13 @@ Same constraints: MIT, zero runtime dependencies, OpenCode V1 + V2.
 
 ## Support
 
-- Bugs: [open an issue](https://github.com/Hamza-Abili/opencode-claude-hooks/issues/new/choose)
+- Bugs: [open an issue](https://github.com/Hamza-Abili/opencode-hooks/issues/new/choose)
   with the bug template and include `doctor` output.
-- Mapping questions: use [Discussions](https://github.com/Hamza-Abili/opencode-claude-hooks/discussions),
+- Mapping questions: use [Discussions](https://github.com/Hamza-Abili/opencode-hooks/discussions),
   not an issue.
-- Security: [private advisory](https://github.com/Hamza-Abili/opencode-claude-hooks/security/advisories/new),
+- Security: [private advisory](https://github.com/Hamza-Abili/opencode-hooks/security/advisories/new),
   never a public issue.
-- If this saves you time, a [star](https://github.com/Hamza-Abili/opencode-claude-hooks/stargazers)
+- If this saves you time, a [star](https://github.com/Hamza-Abili/opencode-hooks/stargazers)
   helps other OpenCode users find it.
 
 ## Development

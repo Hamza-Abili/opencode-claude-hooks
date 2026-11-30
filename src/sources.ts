@@ -1,5 +1,6 @@
 import { opendir, readdir } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { discoverCodex } from "./codex/sources.ts";
 import {
   frontmatterHooks,
   parsePluginHooksFile,
@@ -246,6 +247,7 @@ async function loadPluginSource(
     id: sourceID("plugin", input.path, input.key),
     label: input.key,
     path: input.path,
+    dialect: "claude-code",
     scope: "plugin",
     trustedByDefault: input.trusted,
     pluginRoot: input.path,
@@ -310,6 +312,7 @@ async function agentSources(
         id: sourceID(scope, path, name),
         label: `${name} (agent)`,
         path,
+        dialect: "claude-code",
         scope: "agent",
         trustedByDefault: false,
         activator: { kind: "agent", id: name },
@@ -335,6 +338,7 @@ async function skillSources(
       id: `skill:${skill.id}:${skill.path ?? ""}`,
       label: `${skill.name ?? skill.id} (skill)`,
       path: skill.path ?? skill.id,
+      dialect: "claude-code",
       scope: "skill",
       trustedByDefault: false,
       activator: { kind: "skill", id: skill.id },
@@ -350,7 +354,7 @@ async function skillSources(
  * managed, user, project and local settings, enabled plugins, Claude skill
  * frontmatter and Claude agent frontmatter.
  */
-export async function discover(input: DiscoverInput): Promise<Discovered> {
+async function discoverClaude(input: DiscoverInput): Promise<Discovered> {
   const warnings: string[] = [];
   const unsupportedEvents: string[] = [];
   const unsupportedHandlers: string[] = [];
@@ -427,6 +431,7 @@ export async function discover(input: DiscoverInput): Promise<Discovered> {
       id: sourceID(file.scope, file.path),
       label: `${file.scope}: ${basename(dirname(file.path))}/${basename(file.path)}`,
       path: file.path,
+      dialect: "claude-code",
       scope: file.scope,
       trustedByDefault: file.trusted,
       entries: parsed.entries,
@@ -484,6 +489,7 @@ export async function discover(input: DiscoverInput): Promise<Discovered> {
           id: sourceID("local", file),
           label: `extra: ${basename(path)}/${basename(file)}`,
           path: file,
+          dialect: "claude-code",
           scope: "local",
           trustedByDefault: false,
           entries: parsed.entries,
@@ -503,6 +509,7 @@ export async function discover(input: DiscoverInput): Promise<Discovered> {
       id: sourceID("local", path),
       label: `extra: ${basename(path)}`,
       path,
+      dialect: "claude-code",
       scope: "local",
       trustedByDefault: false,
       entries: parsed.entries,
@@ -530,6 +537,33 @@ export async function discover(input: DiscoverInput): Promise<Discovered> {
     unsupportedEvents: [...new Set(unsupportedEvents)],
     unsupportedHandlers: [...new Set(unsupportedHandlers)],
     enabledPlugins,
+  };
+}
+
+/**
+ * Discover both dialects. Claude keeps its existing auto-discovery; Codex
+ * auto-discovers only user hooks, with project/system sources explicit via
+ * `codexSources`.
+ */
+export async function discover(input: DiscoverInput): Promise<Discovered> {
+  const claude = input.options.dialects.includes("claude-code")
+    ? await discoverClaude(input)
+    : {
+        sources: [],
+        warnings: [],
+        unsupportedEvents: [],
+        unsupportedHandlers: [],
+        enabledPlugins: {},
+      };
+  const codex = await discoverCodex(input);
+  return {
+    sources: [...claude.sources, ...codex.sources],
+    warnings: [...new Set([...claude.warnings, ...codex.warnings])],
+    unsupportedEvents: [...new Set([...claude.unsupportedEvents, ...codex.unsupportedEvents])],
+    unsupportedHandlers: [
+      ...new Set([...claude.unsupportedHandlers, ...codex.unsupportedHandlers]),
+    ],
+    enabledPlugins: claude.enabledPlugins,
   };
 }
 

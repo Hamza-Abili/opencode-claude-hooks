@@ -126,11 +126,13 @@ function fakeContext(events: Array<{ type: string; data: Record<string, unknown>
 async function setupContext(
   settings: unknown,
   events: Array<{ type: string; data: Record<string, unknown> }> = [],
-  options: Record<string, unknown> = { trust: "all" }
+  options: Record<string, unknown> = { trust: "all" },
+  codex?: unknown
 ): Promise<{ fake: Fake; directory: string; home: string; dispose: () => Promise<void> }> {
   const directory = await tempDir("och-v2-");
   const home = join(directory, "home");
   await writeJson(join(directory, ".claude", "settings.json"), settings);
+  if (codex !== undefined) await writeJson(join(directory, ".codex", "hooks.json"), codex);
   const fake = fakeContext(events);
   (fake.ctx.location as Record<string, unknown>).directory = directory;
   fake.ctx.options = options;
@@ -545,6 +547,142 @@ describe("V2 adapter", () => {
     ).rejects.toThrow("halt");
   });
 
+  test("runs Codex PreToolUse deny and Stop continuation", async () => {
+    const { fake } = await setupContext(
+      {},
+      [],
+      { trust: "all", dialects: ["codex"], codexSources: [".codex"] },
+      {
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "^Bash$",
+              hooks: [
+                {
+                  type: "command",
+                  command:
+                    'printf \'%s\' \'{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"codex no"}}\'',
+                },
+              ],
+            },
+          ],
+          Stop: [
+            {
+              hooks: [
+                {
+                  type: "command",
+                  command: 'printf \'%s\' \'{"decision":"block","reason":"codex again"}\'',
+                },
+              ],
+            },
+          ],
+        },
+      }
+    );
+    await expect(
+      fake.hooks.get("execute.before")?.({
+        sessionID: "root",
+        agent: "build",
+        messageID: "m",
+        id: "c",
+        tool: "shell",
+        input: { command: "ls" },
+      })
+    ).rejects.toThrow("codex no");
+    await fake.hooks.get("prompt")?.({ sessionID: "root", prompt: { text: "hello" } });
+    await fake.hooks.get("experimental.idle")?.({ sessionID: "root", background: [] });
+    expect(fake.synthetic.at(-1)?.text).toBe("codex again");
+  });
+
+  test("applies Codex updatedInput and PostToolUse continue:false", async () => {
+    const { fake } = await setupContext(
+      {},
+      [],
+      { trust: "all", dialects: ["codex"], codexSources: [".codex"] },
+      {
+        hooks: {
+          PreToolUse: [
+            {
+              matcher: "^Bash$",
+              hooks: [
+                {
+                  type: "command",
+                  command:
+                    'printf \'%s\' \'{"hookSpecificOutput":{"permissionDecision":"allow","updatedInput":{"command":"echo codex"}}}\'',
+                },
+              ],
+            },
+          ],
+          PostToolUse: [
+            {
+              matcher: "^Bash$",
+              hooks: [
+                {
+                  type: "command",
+                  command: 'printf \'%s\' \'{"continue":false,"stopReason":"replace"}\'',
+                },
+              ],
+            },
+          ],
+        },
+      }
+    );
+    const event: Record<string, unknown> = {
+      sessionID: "root",
+      agent: "build",
+      messageID: "m",
+      id: "c",
+      tool: "shell",
+      input: { command: "ls" },
+    };
+    await fake.hooks.get("execute.before")?.(event);
+    expect(event.input).toEqual({ command: "echo codex" });
+    const after: Record<string, unknown> = {
+      sessionID: "root",
+      agent: "build",
+      messageID: "m",
+      id: "c",
+      tool: "shell",
+      input: { command: "echo codex" },
+      status: "completed",
+      result: { content: "original" },
+    };
+    await fake.hooks.get("execute.after")?.(after);
+    expect((after.result as { content: string }).content).toBe("replace");
+  });
+
+  test("Codex PreToolUse continue:false is reported, not enforced", async () => {
+    const { fake } = await setupContext(
+      {},
+      [],
+      { trust: "all", dialects: ["codex"], codexSources: [".codex"] },
+      {
+        hooks: {
+          PreToolUse: [
+            {
+              hooks: [
+                {
+                  type: "command",
+                  command: 'printf \'%s\' \'{"continue":false,"stopReason":"not allowed"}\'',
+                },
+              ],
+            },
+          ],
+        },
+      }
+    );
+    await expect(
+      fake.hooks.get("execute.before")?.({
+        sessionID: "root",
+        agent: "build",
+        messageID: "m",
+        id: "c",
+        tool: "shell",
+        input: { command: "ls" },
+      })
+    ).resolves.toBeUndefined();
+  });
+
   test("registers a doctor command and tool", async () => {
     const { fake } = await setupContext({});
     expect(fake.commands.map((command) => command.name)).toContain("claude-hooks");
@@ -553,7 +691,7 @@ describe("V2 adapter", () => {
     const execute = tool?.execute as ((input: unknown) => Promise<{ content: string }>) | undefined;
     if (execute === undefined) throw new Error("status tool not registered");
     const result = await execute({ format: "text" });
-    expect(result.content).toContain("opencode-claude-hooks");
+    expect(result.content).toContain("opencode-hooks");
   });
 
   test("disposes every registration", async () => {

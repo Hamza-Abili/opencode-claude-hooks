@@ -64,6 +64,23 @@ describe("runCommand", () => {
     expect(Date.now() - started).toBeLessThan(2000);
   });
 
+  test("clamps Codex SessionEnd to the user timeout ceiling", async () => {
+    const directory = await tempDir("och-exec-");
+    const started = Date.now();
+    const result = await runCommand(
+      {
+        handler: handler({ type: "command", command: "sleep 5" }) as CommandHook,
+        cwd: directory,
+        source: source([], { dialect: "codex" }),
+        options: options({ maxTimeoutSec: 1 }, directory),
+        env: { PATH: process.env.PATH ?? "/usr/bin:/bin" },
+      },
+      "SessionEnd"
+    );
+    expect(result.timedOut).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+
   test("caps output", async () => {
     const result = await run(
       { type: "command", command: "head -c 5000 /dev/zero | tr '\\0' a" },

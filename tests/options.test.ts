@@ -18,6 +18,23 @@ describe("parseOptions", () => {
     expect(parseOptions({ trust: "all" }, "/work", "/home/test").trust).toBe("all");
   });
 
+  test("defaults to Claude only and accepts explicit Codex sources", () => {
+    const base = parseOptions(undefined, "/work", "/home/test");
+    expect(base.dialects).toEqual(["claude-code"]);
+    expect(base.codexSources).toEqual([]);
+    const codex = parseOptions(
+      {
+        dialects: ["codex"],
+        codexSources: ["~/projects/app", "./.codex"],
+      },
+      "/work/app",
+      "/home/test"
+    );
+    expect(codex.dialects).toEqual(["codex"]);
+    expect(codex.codexSources).toEqual(["/home/test/projects/app", "/work/app/.codex"]);
+    expect(parseOptions({ dialects: ["bogus"] }, "/work").dialects).toEqual(["claude-code"]);
+  });
+
   test("expands source and plugin paths", () => {
     const result = parseOptions(
       { sources: ["~/settings.json", "./local.json"], plugins: ["plugins/one"] },

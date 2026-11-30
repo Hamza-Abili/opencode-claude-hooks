@@ -1,7 +1,7 @@
 {
-  "name": "@hamzaabili/opencode-claude-hooks",
-  "version": "0.1.3",
-  "description": "OpenCode V1 + V2 plugin: run Claude Code hooks natively, including settings, plugin, skill and subagent hooks, with trust, timeouts, structured decisions and a compatibility doctor. Zero runtime dependencies.",
+  "name": "@hamzaabili/opencode-hooks",
+  "version": "0.2.0",
+  "description": "OpenCode V1 + V2 plugin: run Claude Code and Codex hooks natively, with dialect-specific parsing, trust, timeouts, structured decisions and a compatibility doctor. Zero runtime dependencies.",
   "type": "module",
   "license": "MIT",
   "author": "Hamza-Abili",
@@ -14,6 +14,9 @@
     "claude-hooks",
     "claude-code-hooks",
     "claude",
+    "codex",
+    "codex-hooks",
+    "codex-cli",
     "hooks",
     "hook",
     "compatibility",
@@ -22,25 +25,27 @@
     "automation",
     "agents"
   ],
-  "homepage": "https://github.com/Hamza-Abili/opencode-claude-hooks#readme",
+  "homepage": "https://github.com/Hamza-Abili/opencode-hooks#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Hamza-Abili/opencode-claude-hooks.git"
+    "url": "git+https://github.com/Hamza-Abili/opencode-hooks.git"
   },
   "bugs": {
-    "url": "https://github.com/Hamza-Abili/opencode-claude-hooks/issues"
+    "url": "https://github.com/Hamza-Abili/opencode-hooks/issues"
   },
   "main": "./index.ts",
   "types": "./src/index.ts",
   "bin": {
+    "opencode-hooks": "./dist/cli.mjs",
     "opencode-claude-hooks": "./dist/cli.mjs"
   },
   "oc-plugin": [
     "server"
   ],
   "exports": {
-    ".": "./index.ts",
-    "./package.json": "./package.json"
+    "./cli": "./dist/cli.mjs",
+    "./package.json": "./package.json",
+    ".": "./index.ts"
   },
   "files": [
     "src",

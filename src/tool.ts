@@ -3,7 +3,7 @@ import type { HookRuntime } from "./runtime.ts";
 export const STATUS_TOOL_NAME = "claude_hooks_status";
 
 export const STATUS_TOOL_DESCRIPTION =
-  "Report which Claude Code hook sources OpenCode loaded, their scope and trust state, and any unsupported events or handlers.";
+  "Report which Claude Code and Codex hook sources OpenCode loaded, their dialect, scope and trust state, and any unsupported events or handlers.";
 
 export const STATUS_TOOL_INPUT = {
   type: "object",
@@ -32,7 +32,7 @@ export async function statusTool(
 
 export const DOCTOR_COMMAND = {
   name: "claude-hooks",
-  description: "Show Claude Code hook compatibility and trust status",
+  description: "Show Claude Code and Codex hook compatibility and trust status",
   template:
-    "Call the claude_hooks_status tool and summarize: loaded sources, trust state, unsupported events or handlers, and the next action if a hook is untrusted.",
+    "Call the claude_hooks_status tool and summarize: loaded sources, dialect, trust state, unsupported events or handlers, and the next action if a hook is untrusted.",
 } as const;

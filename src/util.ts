@@ -58,7 +58,7 @@ export function truncate(text: string, maxBytes: number): string {
   const buffer = Buffer.from(text, "utf8");
   if (buffer.byteLength <= maxBytes) return text;
   const head = buffer.subarray(0, Math.max(0, maxBytes - 64)).toString("utf8");
-  return `${head}\n[opencode-claude-hooks] output truncated at ${maxBytes} bytes`;
+  return `${head}\n[opencode-hooks] output truncated at ${maxBytes} bytes`;
 }
 
 const SECRET_PATTERNS: ReadonlyArray<[RegExp, string]> = [

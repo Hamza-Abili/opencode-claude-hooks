@@ -1,10 +1,59 @@
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+const rootPackage = JSON.parse(
+  await readFile(join(import.meta.dir, "..", "package.json"), "utf8")
+) as { version: string };
+const legacyDir = join(import.meta.dir, "..", "legacy", "opencode-claude-hooks");
+const legacyPath = join(legacyDir, "package.json");
+let legacyDirExists = true;
+try {
+  await access(legacyDir);
+} catch (error) {
+  if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  legacyDirExists = false; // The published tarball omits the separate legacy package.
+}
+if (legacyDirExists) {
+  // A present but unreadable/malformed shim must fail, not be skipped.
+  const legacyPackage = JSON.parse(await readFile(legacyPath, "utf8")) as {
+    version: string;
+    dependencies?: Record<string, string>;
+    bin?: Record<string, string>;
+  };
+  if (legacyPackage.version !== rootPackage.version) {
+    throw new Error("legacy shim version must match the main package");
+  }
+  if (legacyPackage.dependencies?.["@hamzaabili/opencode-hooks"] !== rootPackage.version) {
+    throw new Error("legacy shim must depend on the matching main package version");
+  }
+  if (legacyPackage.bin?.["opencode-claude-hooks"] === undefined) {
+    throw new Error("legacy shim is missing its CLI bin");
+  }
+}
 
 const directory = await mkdtemp(join(tmpdir(), "och-smoke-"));
 const home = join(directory, "home");
 await mkdir(join(directory, ".claude"), { recursive: true });
+await mkdir(join(home, ".codex"), { recursive: true });
+await writeFile(
+  join(home, ".codex", "hooks.json"),
+  `${JSON.stringify(
+    {
+      hooks: {
+        PreToolUse: [
+          {
+            matcher: "^Bash$",
+            hooks: [{ type: "command", command: "echo codex" }],
+          },
+        ],
+      },
+    },
+    null,
+    2
+  )}\n`,
+  "utf8"
+);
 await writeFile(
   join(directory, ".claude", "settings.json"),
   `${JSON.stringify(
@@ -44,6 +93,10 @@ const child = Bun.spawn(
     directory,
     "--home",
     home,
+    "--dialect",
+    "claude-code",
+    "--dialect",
+    "codex",
     "--json",
   ],
   { stdout: "pipe", stderr: "pipe" }
@@ -56,10 +109,16 @@ if (code !== 0) {
   throw new Error(`doctor exited ${code}`);
 }
 const report = JSON.parse(output) as {
-  sources: Array<{ events: Record<string, number> }>;
+  sources: Array<{ dialect: string; events: Record<string, number> }>;
   unsupportedHandlers: string[];
 };
-if (report.sources.length !== 1) throw new Error("expected one source");
+if (report.sources.length !== 2) throw new Error("expected two sources");
+if (!report.sources.some((source) => source.dialect === "claude-code")) {
+  throw new Error("expected a Claude source");
+}
+if (!report.sources.some((source) => source.dialect === "codex")) {
+  throw new Error("expected a Codex source");
+}
 if (report.unsupportedHandlers.length !== 1) throw new Error("expected one unsupported handler");
 
 const cli = join(import.meta.dir, "..", "dist", "cli.mjs");
@@ -78,7 +137,7 @@ for (const runtime of runtimes) {
     console.error(versionError);
     throw new Error(`${runtime.label} cli exited ${versionCode}`);
   }
-  if (!version.includes("opencode-claude-hooks")) {
+  if (!version.includes("opencode-hooks")) {
     throw new Error(`${runtime.label} cli output is missing the version prefix`);
   }
 }

@@ -1,9 +1,10 @@
 /**
- * opencode-claude-hooks — dual OpenCode entry point.
+ * opencode-hooks — dual OpenCode entry point for Claude Code and Codex hooks.
  *
  * V2 calls `setup(ctx)` and registers session/tool/context hooks. V1 calls
  * `server(input, options)` and uses the legacy hook object. Both share the
- * same discovery, trust and decision runtime.
+ * same discovery, trust and decision runtime, with a dialect-specific parser,
+ * payload builder and output interpreter per native format.
  */
 
 import { server } from "./v1.ts";
@@ -14,7 +15,7 @@ async function setup(input: unknown): Promise<() => Promise<void>> {
 }
 
 export const plugin = {
-  id: "opencode-claude-hooks",
+  id: "opencode-hooks",
   setup,
   server,
 };

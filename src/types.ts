@@ -3,7 +3,7 @@
  * plugin API: V1 and V2 adapters translate their events into these structures.
  */
 
-export const HOOK_EVENTS = [
+export const CLAUDE_HOOK_EVENTS = [
   "SessionStart",
   "UserPromptSubmit",
   "PreToolUse",
@@ -19,7 +19,36 @@ export const HOOK_EVENTS = [
   "SessionEnd",
 ] as const;
 
-export type HookEventName = (typeof HOOK_EVENTS)[number];
+export const CODEX_HOOK_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "PreToolUse",
+  "PostToolUse",
+  "Stop",
+  "SubagentStart",
+  "SubagentStop",
+  "PreCompact",
+  "PostCompact",
+  "SessionEnd",
+  "PermissionRequest",
+  "PreModelRequest",
+  "PostModelRequest",
+  "Interrupt",
+] as const;
+
+/** Backwards-compatible name for the Claude event list. */
+export const HOOK_EVENTS = CLAUDE_HOOK_EVENTS;
+
+export const ALL_HOOK_EVENTS = [
+  ...CLAUDE_HOOK_EVENTS,
+  ...CODEX_HOOK_EVENTS.filter(
+    (event) => !(CLAUDE_HOOK_EVENTS as readonly string[]).includes(event)
+  ),
+] as const;
+
+export type HookEventName = (typeof ALL_HOOK_EVENTS)[number];
+
+export type DialectID = "claude-code" | "codex";
 
 export const SUPPORTED_HANDLERS = ["command", "http", "prompt"] as const;
 export type SupportedHandlerType = (typeof SUPPORTED_HANDLERS)[number];
@@ -58,6 +87,8 @@ export type Scope = "user" | "project" | "local" | "managed" | "plugin" | "skill
 export interface CommandHook {
   readonly type: "command";
   readonly command: string;
+  /** Codex Windows-only command override. */
+  readonly commandWindows?: string;
   readonly args?: readonly string[];
   readonly async?: boolean;
   readonly asyncRewake?: boolean;
@@ -133,6 +164,7 @@ export interface HookSource {
   readonly id: string;
   readonly label: string;
   readonly path: string;
+  readonly dialect?: DialectID;
   readonly scope: Scope;
   readonly trustedByDefault: boolean;
   readonly pluginRoot?: string;
@@ -154,7 +186,11 @@ export interface Options {
   readonly trusted: readonly string[];
   readonly trustFile?: string;
   readonly managedSettings?: string;
+  /** Enabled native hook dialects. Defaults to Claude Code; Codex is opt-in. */
+  readonly dialects: readonly DialectID[];
   readonly sources: readonly string[];
+  /** Explicit Codex hook sources (a hooks.json file or a project directory). */
+  readonly codexSources: readonly string[];
   readonly plugins: readonly string[];
   readonly disabledEvents: readonly HookEventName[];
   readonly allowHttpHooks: boolean;
@@ -249,6 +285,8 @@ export interface Decision {
   permission?: "allow" | "ask" | "deny";
   reason?: string;
   updatedInput?: Record<string, unknown>;
+  /** Which dialect produced `updatedInput`; used to translate it back. */
+  updatedInputDialect?: DialectID;
   additionalContext: string[];
   customInstructions: string[];
   systemMessages: string[];
@@ -260,6 +298,7 @@ export type HandlerStatus = "success" | "blocked" | "error" | "timeout" | "untru
 export interface HandlerResult {
   readonly sourceID: string;
   readonly sourceLabel: string;
+  readonly dialect: DialectID;
   readonly event: HookEventName;
   readonly handlerType: HookHandler["type"];
   readonly status: HandlerStatus;
@@ -279,6 +318,7 @@ export interface RunResult {
 export interface DoctorSource {
   readonly id: string;
   readonly label: string;
+  readonly dialect: DialectID;
   readonly scope: Scope;
   readonly path: string;
   readonly trusted: boolean;

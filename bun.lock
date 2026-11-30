@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@hamzaabili/opencode-claude-hooks",
+      "name": "@hamzaabili/opencode-hooks",
       "devDependencies": {
         "@biomejs/biome": "^2.6.6",
         "@types/bun": "^1.4.4",

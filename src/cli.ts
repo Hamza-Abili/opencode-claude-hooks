@@ -21,7 +21,9 @@ interface Args {
   home: string;
   trust: TrustMode;
   trusted: string[];
+  dialects: string[];
   sources: string[];
+  codexSources: string[];
   plugins: string[];
 }
 
@@ -33,7 +35,9 @@ export function parseArgs(argv: readonly string[]): Args {
     home: homedir(),
     trust: "user",
     trusted: [],
+    dialects: [],
     sources: [],
+    codexSources: [],
     plugins: [],
   };
   for (let index = 0; index < argv.length; index += 1) {
@@ -72,6 +76,12 @@ export function parseArgs(argv: readonly string[]): Args {
       case "--source":
         output.sources.push(resolve(next()));
         break;
+      case "--codex-source":
+        output.codexSources.push(resolve(next()));
+        break;
+      case "--dialect":
+        output.dialects.push(next());
+        break;
       case "--plugin":
         output.plugins.push(resolve(next()));
         break;
@@ -88,13 +98,15 @@ export function parseArgs(argv: readonly string[]): Args {
 
 function usage(): string {
   return [
-    "opencode-claude-hooks doctor [options]",
+    "opencode-hooks doctor [options]",
     "",
     "  --directory, -C <path>  project directory (default: cwd)",
     "  --home <path>           home directory (default: $HOME)",
     "  --trust <mode>          user | all | none | prompt (default: user)",
     "  --trusted <value>       trusted fingerprint or source id (repeatable)",
-    "  --source <path>         extra settings file or directory (repeatable)",
+    "  --dialect <name>        claude-code | codex (repeatable; default: claude-code)",
+    "  --source <path>         extra Claude settings file or directory (repeatable)",
+    "  --codex-source <path>   Codex hooks.json or project directory (repeatable)",
     "  --plugin <path>         extra Claude plugin directory (repeatable)",
     "  --json                  machine-readable report",
   ].join("\n");
@@ -103,7 +115,7 @@ function usage(): string {
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.command === "version") {
-    console.log(`opencode-claude-hooks ${VERSION}`);
+    console.log(`opencode-hooks ${VERSION}`);
     if (process.argv.includes("--help") || process.argv.includes("-h")) console.log(usage());
     return;
   }
@@ -111,7 +123,9 @@ async function main(): Promise<void> {
     {
       trust: args.trust,
       trusted: args.trusted,
+      dialects: args.dialects,
       sources: args.sources,
+      codexSources: args.codexSources,
       plugins: args.plugins,
     },
     args.directory,
@@ -127,7 +141,7 @@ async function main(): Promise<void> {
     directory: args.directory,
     home: args.home,
     env: process.env,
-    status: (message) => console.error(`[opencode-claude-hooks] ${message}`),
+    status: (message) => console.error(`[opencode-hooks] ${message}`),
   };
   const runtime = new HookRuntime({
     sources: discovery.sources,

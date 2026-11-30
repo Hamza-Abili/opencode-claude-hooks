@@ -22,6 +22,7 @@ function fingerprintPayload(handler: HookHandler): unknown {
       return {
         type: handler.type,
         command: handler.command,
+        ...(handler.commandWindows === undefined ? {} : { commandWindows: handler.commandWindows }),
         args: handler.args ?? null,
         shell: handler.shell ?? null,
         if: handler.if ?? null,
@@ -176,12 +177,13 @@ export class TrustManager {
     if (this.options.trust !== "prompt" || this.host.assertTrust === undefined) return false;
 
     const fingerprint = hookFingerprint(source, handler, event, matcher);
+    const dialect = source.dialect === "codex" ? "Codex" : "Claude Code";
     const ok = await this.host.assertTrust({
       sessionID,
       fingerprint,
       source: source.id,
       summary: hookSummary(handler),
-      message: `Claude Code hook from ${source.label} wants to run:\n${hookSummary(handler)}\n\nTrust only hooks you have reviewed.`,
+      message: `${dialect} hook from ${source.label} wants to run:\n${hookSummary(handler)}\n\nTrust only hooks you have reviewed.`,
     });
     if (!ok) return false;
     await this.approve(fingerprint, {

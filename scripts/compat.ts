@@ -22,7 +22,7 @@ import path from "node:path";
 
 const PLUGIN_ROOT = process.env.PLUGIN_SPEC ?? path.resolve(import.meta.dir, "..");
 const OPENCODE = process.env.OPENCODE_BIN ?? "opencode";
-const PLUGIN_ID = "opencode-claude-hooks";
+const PLUGIN_ID = "opencode-hooks";
 const password = crypto.randomUUID();
 const port = 50700 + (process.pid % 200);
 
@@ -79,7 +79,7 @@ fs.writeFileSync(
     plugins: [
       {
         package: PLUGIN_ROOT,
-        options: { trust: "all", trace },
+        options: { trust: "all", trace, dialects: ["claude-code", "codex"] },
       },
     ],
   })
@@ -94,6 +94,21 @@ fs.writeFileSync(
       hooks: {
         SessionStart: [{ hooks: [{ type: "command", command: marker("session-start") }] }],
         UserPromptSubmit: [{ hooks: [{ type: "command", command: marker("prompt") }] }],
+      },
+    },
+    null,
+    2
+  )}\n`
+);
+const codexHome = path.join(home, ".codex");
+fs.mkdirSync(codexHome, { recursive: true });
+fs.writeFileSync(
+  path.join(codexHome, "hooks.json"),
+  `${JSON.stringify(
+    {
+      hooks: {
+        SessionStart: [{ hooks: [{ type: "command", command: marker("codex-session-start") }] }],
+        UserPromptSubmit: [{ hooks: [{ type: "command", command: marker("codex-prompt") }] }],
       },
     },
     null,
@@ -235,7 +250,7 @@ const commands = await waitFor("the claude-hooks command", async () => {
 console.log(`PASS command: ${commands.find((command) => command.name === "claude-hooks")?.name}`);
 
 const ready = await waitFor("the plugin ready log", async () => {
-  const match = stderrTail.match(/\[opencode-claude-hooks\] ready \(sources=(\d+), trust=all\)/);
+  const match = stderrTail.match(/\[opencode-hooks\] ready \(sources=(\d+), trust=all\)/);
   return match === null ? undefined : match;
 });
 if (Number(ready[1]) < 1) fail(`plugin discovered no hook sources: ${ready[0]}`);
@@ -274,42 +289,106 @@ function readTrace(): TraceEntry[] {
     .map((line) => JSON.parse(line) as TraceEntry);
 }
 
-const entries = await waitFor("the SessionStart and UserPromptSubmit hooks", async () => {
+const entries = await waitFor("the Claude and Codex lifecycle hooks", async () => {
   const lines = readTrace();
-  const started = lines.find(
-    (entry) => entry.event === "SessionStart" && entry.status === "success"
+  const claudeStarted = lines.find(
+    (entry) =>
+      entry.event === "SessionStart" &&
+      entry.status === "success" &&
+      entry.source?.includes(".claude/settings.json")
   );
-  const submitted = lines.find(
-    (entry) => entry.event === "UserPromptSubmit" && entry.status === "success"
+  const claudeSubmitted = lines.find(
+    (entry) =>
+      entry.event === "UserPromptSubmit" &&
+      entry.status === "success" &&
+      entry.source?.includes(".claude/settings.json")
   );
-  return started === undefined || submitted === undefined ? undefined : lines;
+  const codexStarted = lines.find(
+    (entry) =>
+      entry.event === "SessionStart" &&
+      entry.status === "success" &&
+      entry.source?.startsWith("codex:")
+  );
+  const codexSubmitted = lines.find(
+    (entry) =>
+      entry.event === "UserPromptSubmit" &&
+      entry.status === "success" &&
+      entry.source?.startsWith("codex:")
+  );
+  return claudeStarted === undefined ||
+    claudeSubmitted === undefined ||
+    codexStarted === undefined ||
+    codexSubmitted === undefined
+    ? undefined
+    : lines;
 });
-const started = entries.find(
-  (entry) => entry.event === "SessionStart" && entry.status === "success"
+const claudeStarted = entries.find(
+  (entry) =>
+    entry.event === "SessionStart" &&
+    entry.status === "success" &&
+    entry.source?.includes(".claude/settings.json")
 );
-const submitted = entries.find(
-  (entry) => entry.event === "UserPromptSubmit" && entry.status === "success"
+const claudeSubmitted = entries.find(
+  (entry) =>
+    entry.event === "UserPromptSubmit" &&
+    entry.status === "success" &&
+    entry.source?.includes(".claude/settings.json")
 );
-if (started?.handler !== "command") fail(`unexpected SessionStart handler: ${started?.handler}`);
-if (submitted?.handler !== "command") {
-  fail(`unexpected UserPromptSubmit handler: ${submitted?.handler}`);
+const codexStarted = entries.find(
+  (entry) =>
+    entry.event === "SessionStart" &&
+    entry.status === "success" &&
+    entry.source?.startsWith("codex:")
+);
+const codexSubmitted = entries.find(
+  (entry) =>
+    entry.event === "UserPromptSubmit" &&
+    entry.status === "success" &&
+    entry.source?.startsWith("codex:")
+);
+if (claudeStarted?.handler !== "command") {
+  fail(`unexpected Claude SessionStart handler: ${claudeStarted?.handler}`);
 }
-if (!started.source?.includes(".claude/settings.json")) {
-  fail(`SessionStart did not come from the project settings: ${started.source}`);
+if (claudeSubmitted?.handler !== "command") {
+  fail(`unexpected Claude UserPromptSubmit handler: ${claudeSubmitted?.handler}`);
 }
-if (!submitted.source?.includes(".claude/settings.json")) {
-  fail(`UserPromptSubmit did not come from the project settings: ${submitted.source}`);
+if (codexStarted?.handler !== "command") {
+  fail(`unexpected Codex SessionStart handler: ${codexStarted?.handler}`);
 }
-if (started.session !== sessionID || submitted.session !== sessionID) {
+if (codexSubmitted?.handler !== "command") {
+  fail(`unexpected Codex UserPromptSubmit handler: ${codexSubmitted?.handler}`);
+}
+if (!claudeStarted.source?.includes(".claude/settings.json")) {
+  fail(`SessionStart did not come from the project settings: ${claudeStarted.source}`);
+}
+if (!claudeSubmitted.source?.includes(".claude/settings.json")) {
+  fail(`UserPromptSubmit did not come from the project settings: ${claudeSubmitted.source}`);
+}
+if (!codexStarted.source?.startsWith("codex:")) {
+  fail(`Codex SessionStart did not come from the Codex user source: ${codexStarted.source}`);
+}
+if (!codexSubmitted.source?.startsWith("codex:")) {
+  fail(`Codex UserPromptSubmit did not come from the Codex user source: ${codexSubmitted.source}`);
+}
+if (
+  claudeStarted.session !== sessionID ||
+  claudeSubmitted.session !== sessionID ||
+  codexStarted.session !== sessionID ||
+  codexSubmitted.session !== sessionID
+) {
   fail(
-    `hook trace session mismatch: start=${started.session} prompt=${submitted.session} expected=${sessionID}`
+    `hook trace session mismatch: claude=${claudeStarted.session}/${claudeSubmitted.session} codex=${codexStarted.session}/${codexSubmitted.session} expected=${sessionID}`
   );
 }
 
-const markers = fs.existsSync(hookLog) ? fs.readFileSync(hookLog, "utf8") : "";
-if (!markers.includes("session-start")) fail("SessionStart hook command did not run");
-if (!markers.includes("prompt")) fail("UserPromptSubmit hook command did not run");
-console.log("PASS hooks: SessionStart and UserPromptSubmit executed");
+const markerLines = new Set(
+  (fs.existsSync(hookLog) ? fs.readFileSync(hookLog, "utf8") : "").split(/\r?\n/)
+);
+if (!markerLines.has("session-start")) fail("Claude SessionStart hook command did not run");
+if (!markerLines.has("prompt")) fail("Claude UserPromptSubmit hook command did not run");
+if (!markerLines.has("codex-session-start")) fail("Codex SessionStart hook command did not run");
+if (!markerLines.has("codex-prompt")) fail("Codex UserPromptSubmit hook command did not run");
+console.log("PASS hooks: Claude and Codex SessionStart/UserPromptSubmit executed");
 
 console.log(`PASS live compatibility against ${OPENCODE}`);
 

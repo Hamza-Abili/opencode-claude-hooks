@@ -1,12 +1,14 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
-import type { HookEventName, ModelRef, Options, TrustMode } from "./types.ts";
-import { HOOK_EVENTS } from "./types.ts";
+import type { DialectID, HookEventName, ModelRef, Options, TrustMode } from "./types.ts";
+import { ALL_HOOK_EVENTS } from "./types.ts";
 
 const DEFAULTS = {
   trust: "user" as TrustMode,
   trusted: [] as readonly string[],
+  dialects: ["claude-code"] as readonly DialectID[],
   sources: [] as readonly string[],
+  codexSources: [] as readonly string[],
   plugins: [] as readonly string[],
   disabledEvents: [] as readonly HookEventName[],
   allowHttpHooks: true,
@@ -76,8 +78,19 @@ function model(value: unknown): ModelRef | undefined {
 }
 
 function events(value: unknown): HookEventName[] {
-  const allowed = new Set<string>(HOOK_EVENTS);
+  const allowed = new Set<string>(ALL_HOOK_EVENTS);
   return stringArray(value).filter((entry): entry is HookEventName => allowed.has(entry));
+}
+
+function dialects(value: unknown): DialectID[] {
+  const requested = stringArray(value);
+  if (requested.length === 0) return [...DEFAULTS.dialects];
+  const output: DialectID[] = [];
+  for (const entry of requested) {
+    if ((entry === "claude-code" || entry === "codex") && !output.includes(entry))
+      output.push(entry);
+  }
+  return output.length > 0 ? output : [...DEFAULTS.dialects];
 }
 
 /** Expand a leading `~` and resolve relative paths against the project directory. */
@@ -113,7 +126,11 @@ export function parseOptions(raw: unknown, directory: string, home = homedir()):
     trusted: stringArray(input.trusted),
     trustFile,
     managedSettings,
+    dialects: dialects(input.dialects),
     sources: stringArray(input.sources).map((entry) => expandPath(entry, directory, home)),
+    codexSources: stringArray(input.codexSources).map((entry) =>
+      expandPath(entry, directory, home)
+    ),
     plugins: stringArray(input.plugins).map((entry) => expandPath(entry, directory, home)),
     disabledEvents: events(input.disabledEvents),
     allowHttpHooks: boolean(input.allowHttpHooks, DEFAULTS.allowHttpHooks),

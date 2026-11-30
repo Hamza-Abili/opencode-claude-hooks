@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.2.0
+
+Universal hook bridge release. Claude Code behaviour is preserved; Codex support
+is additive and opt-in.
+
+- Renamed the package to `@hamzaabili/opencode-hooks`. The previous
+  `@hamzaabili/opencode-claude-hooks` name remains available as a compatibility
+  shim for Claude-only installs.
+- Added a Codex dialect: `hooks.json` discovery, regex matchers, Codex payloads,
+  Codex output parsing, deny/allow/`updatedInput`, `PostToolUse` feedback,
+  `Stop` continuation and `continue: false` precedence.
+- Codex is opt-in through `dialects` and `codexSources`; an upgrade never starts
+  Codex hooks by surprise. Managed policy (`features.hooks = false`,
+  `allow_managed_hooks_only = true`) is read from the platform managed
+  `requirements.toml`/`config.toml`, and system `hooks.json` is discovered as a
+  managed source. Unreadable or inline managed policy fails closed.
+- Codex support covers `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+  `PostToolUse`, `Stop`, `SubagentStart`, `SubagentStop`, `PreCompact`,
+  `PostCompact` and `SessionEnd` with command handlers.
+- Codex `PermissionRequest`, `PreModelRequest`, `PostModelRequest`,
+  `Interrupt` and `mcp_tool` are reported as unsupported. Inline `config.toml`
+  hooks and inline managed hooks in `requirements.toml` are reported; Codex
+  plugin discovery and Windows are not implemented. `commandWindows` is parsed
+  but only used on Windows.
+- Added a dialect-aware doctor, CLI `--dialect` and `--codex-source`, and a
+  Codex source matrix in the README.
+- Kept the legacy trust store filename, `claude_hooks_status` tool and
+  `/claude-hooks` command so existing users keep their approvals and workflow.
+
 ## 0.1.3
 
 Compatibility and hardening release.
