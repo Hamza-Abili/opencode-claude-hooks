@@ -3,13 +3,24 @@ import { matchesCodexTool } from "../src/codex/matcher.ts";
 import { parseCodexCommandOutput } from "../src/codex/output.ts";
 import { mergeDecisions, parseCommandOutput } from "../src/output.ts";
 import { codexToolInput } from "../src/tools.ts";
-import stopCases from "./conformance/claude-stop.json";
+import stopOracle from "./conformance/fixtures/claude-stop-output-oracle.json";
 
 describe("Claude Code 2.1.318 recorded Stop decisions", () => {
-  for (const row of stopCases) {
-    test(row.name, () => {
+  for (const name of [
+    "empty",
+    "warning",
+    "block-warning",
+    "block-exit1",
+    "stop-warning",
+    "plain-stderr-success",
+    "two-json-lines",
+    "stderr-context",
+  ]) {
+    test(name, () => {
+      const row = stopOracle.cases.find((candidate) => candidate.name === name);
+      if (!row) throw new Error(`missing native Stop case: ${name}`);
       const parsed = parseCommandOutput({
-        ...row,
+        ...row.input,
         timedOut: false,
         truncated: false,
         stdoutTruncated: false,
