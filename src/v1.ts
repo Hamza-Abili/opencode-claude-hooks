@@ -330,7 +330,6 @@ export async function server(
       }
       if (result.decision.blocked) {
         output.output = result.decision.reason ?? "blocked by hook";
-        return;
       }
       if (result.decision.additionalContext.length > 0) {
         output.output = `${output.output}\n\n${contextBlock(result.decision.additionalContext.join("\n\n"))}`;

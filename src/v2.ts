@@ -456,7 +456,6 @@ export async function setup(
       }
       return;
     }
-    const toolResult = object(event.result);
     if (result.decision.stop) {
       event.result = {
         content: result.decision.stopReason ?? result.decision.reason ?? "stopped by hook",
@@ -465,10 +464,10 @@ export async function setup(
     }
     if (result.decision.blocked) {
       event.result = { content: result.decision.reason ?? "blocked by hook" };
-      return;
     }
     if (result.decision.additionalContext.length > 0) {
       const extra = contextBlock(result.decision.additionalContext.join("\n\n"));
+      const toolResult = object(event.result);
       const content = toolResult.content;
       if (typeof content === "string") toolResult.content = `${content}\n\n${extra}`;
       else if (Array.isArray(content)) content.push({ type: "text", text: extra });

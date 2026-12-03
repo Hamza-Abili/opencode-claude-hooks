@@ -619,7 +619,8 @@ describe("V2 adapter", () => {
               hooks: [
                 {
                   type: "command",
-                  command: 'printf \'%s\' \'{"continue":false,"stopReason":"replace"}\'',
+                  command:
+                    'printf \'%s\' \'{"continue":false,"stopReason":"status only","reason":"  replace  ","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"post context"}}\'',
                 },
               ],
             },
@@ -648,7 +649,11 @@ describe("V2 adapter", () => {
       result: { content: "original" },
     };
     await fake.hooks.get("execute.after")?.(after);
-    expect((after.result as { content: string }).content).toBe("replace");
+    const text = (after.result as { content: string }).content;
+    expect(text.startsWith("replace\n")).toBe(true);
+    expect(text).toContain("post context");
+    expect(text).not.toContain("original");
+    expect(text).not.toContain("status only");
   });
 
   test("Codex PreToolUse continue:false is reported, not enforced", async () => {

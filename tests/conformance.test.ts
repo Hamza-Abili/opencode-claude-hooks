@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { matchesCodexTool } from "../src/codex/matcher.ts";
+import { parseCodexCommandOutput } from "../src/codex/output.ts";
 import { mergeDecisions, parseCommandOutput } from "../src/output.ts";
 import { codexToolInput } from "../src/tools.ts";
 import stopCases from "./conformance/claude-stop.json";
@@ -43,4 +44,29 @@ test("both patch tools preserve the original patch including its final newline",
   const patchText = "*** Begin Patch\n*** Add File: hello.txt\n+hello\n*** End Patch\n";
   expect(codexToolInput("apply_patch", { patchText }, "v1")).toEqual({ command: patchText });
   expect(codexToolInput("patch", { patchText }, "v2")).toEqual({ command: patchText });
+});
+
+describe("Codex command feedback", () => {
+  for (const event of ["Stop", "SubagentStop", "PostToolUse"] as const) {
+    test(event, () => {
+      const exec = {
+        stdout: '{"decision":"block","reason":"retry"}',
+        stderr: "",
+        timedOut: false,
+        truncated: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      };
+      expect(parseCodexCommandOutput({ ...exec, exitCode: 1 }, event).status).toBe("error");
+      expect(parseCodexCommandOutput({ ...exec, exitCode: 2 }, event).status).toBe("error");
+      expect(
+        parseCodexCommandOutput({ ...exec, exitCode: 0, stdout: '{"decision":"block"}' }, event)
+          .status
+      ).toBe("error");
+      expect(
+        parseCodexCommandOutput({ ...exec, exitCode: 2, stderr: " feedback " }, event).output
+          ?.reason
+      ).toBe("feedback");
+    });
+  }
 });
