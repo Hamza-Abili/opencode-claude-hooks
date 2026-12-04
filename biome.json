@@ -24,5 +24,13 @@
       "semicolons": "always",
       "trailingCommas": "es5"
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["tests/conformance/fixtures/**"],
+      "formatter": {
+        "enabled": false
+      }
+    }
+  ]
 }

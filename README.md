@@ -211,11 +211,7 @@ Keep your existing `~/.codex/hooks.json`:
 }
 ```
 
-Codex matchers are regular expressions. `apply_patch` also matches `Edit` and
-`Write`. The hook receives Codex-shaped JSON on stdin with
-`session_id`, `cwd`, `hook_event_name`, `tool_name`, `tool_input`,
-`tool_use_id` and `permission_mode`; `transcript_path` is `null` because the
-bridge does not fabricate a Codex transcript.
+Codex matches plain tool names and `|`-separated names exactly. Other patterns use regular expressions. The `apply_patch` tool also matches the `Edit` and `Write` aliases. Hooks receive Codex JSON on stdin with `session_id`, `cwd`, `hook_event_name`, `tool_name`, `tool_input`, `tool_use_id`, and `permission_mode`. The bridge supplies `null` for `transcript_path`.
 
 ## Compatibility
 
@@ -251,7 +247,7 @@ doctor lists them explicitly; they are never silently dropped.
 | --- | --- | --- | --- |
 | `SessionStart` | yes | yes | Context is injected before the first model call. Only `startup` and `compact` sources are emitted; `resume`/`clear`/`fork` matchers never run. |
 | `UserPromptSubmit` | yes | yes | Can add context or block. |
-| `PreToolUse` | yes | yes | Deny, allow and `updatedInput` for `Bash`/MCP; `apply_patch` input is approximate. |
+| `PreToolUse` | yes | yes | Deny, allow and `updatedInput` for `Bash`/MCP; structured edit/write inputs are approximate. |
 | `PostToolUse` | yes | partial | Context and result replacement; `continue: false` replaces the result and continues. V1 `tool.execute.after` is success-only, so failed Bash calls are not covered. |
 | `Stop` | yes | partial | V2 continues with a synthetic message; V1 only observes. |
 | `SubagentStart` | partial | partial | Child-session mapping is best-effort; V2 does not inject the hook's `additionalContext`. |
@@ -361,10 +357,7 @@ not control.
 - Codex inline `[hooks]` in `config.toml`, managed inline hooks, plugin
   discovery and async background delivery are not implemented; Windows is not
   tested.
-- Codex `apply_patch` input is synthesised from OpenCode's structured edit
-  arguments. Hooks that only match the tool or file path work; hooks that parse
-  the complete patch should treat it as approximate. `updatedInput` rewrites for
-  `apply_patch` are not applied.
+- Codex hooks receive the original patch text for V1 `apply_patch` and V2 `patch`. For structured edit and write tools the bridge synthesises an approximate patch. Patch input rewrites remain unsupported.
 - Codex `model` and `turn_id` are not projected yet; hooks that require them
   should use Claude or wait for a later release. `additionalContextLimit` is not
   applied; the bridge's `maxOutputBytes` cap applies instead. Codex
@@ -401,10 +394,7 @@ support and the new name:
 
 ## Related projects
 
-- [j-256/opencode-harness-hooks](https://github.com/j-256/opencode-harness-hooks) —
-  independent, experimental AGPL-3.0-only engine for Claude Code and Codex
-  hooks. It is a v0 and not ready for use; its conformance catalog is a useful
-  reference for protocol cases.
+- The [hook conformance corpus](tests/conformance/README.md) comes from [j-256/opencode-harness-hooks](https://github.com/j-256/opencode-harness-hooks), a retired experimental implementation. Its native observations and host profiles are available for further comparisons.
 - [magarcia/opencode-claude-hooks](https://github.com/magarcia/opencode-claude-hooks) —
   older V1-era Claude Code hook bridge.
 

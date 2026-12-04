@@ -1,0 +1,83 @@
+import { describe, expect, test } from "bun:test";
+import { matchesCodexTool } from "../src/codex/matcher.ts";
+import { parseCodexCommandOutput } from "../src/codex/output.ts";
+import { mergeDecisions, parseCommandOutput } from "../src/output.ts";
+import { codexToolInput } from "../src/tools.ts";
+import stopOracle from "./conformance/fixtures/claude-stop-output-oracle.json";
+
+describe("Claude Code 2.1.318 recorded Stop decisions", () => {
+  for (const name of [
+    "empty",
+    "warning",
+    "block-warning",
+    "block-exit1",
+    "stop-warning",
+    "plain-stderr-success",
+    "two-json-lines",
+    "stderr-context",
+  ]) {
+    test(name, () => {
+      const row = stopOracle.cases.find((candidate) => candidate.name === name);
+      if (!row) throw new Error(`missing native Stop case: ${name}`);
+      const parsed = parseCommandOutput({
+        ...row.input,
+        timedOut: false,
+        truncated: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      });
+      const decision = mergeDecisions("Stop", [
+        { event: "Stop", sourceID: "fixture", sourceLabel: row.name, ...parsed },
+      ]);
+      expect(decision.blocked && !decision.stop).toBe(row.modelRequests > 1);
+    });
+  }
+});
+
+describe("Codex 0.167.0 and 0.172.0 tool matching", () => {
+  test.each([
+    ["Bash", "Bashful", false],
+    ["Bash", "Bash", true],
+    ["Edit|Write", "Editor", false],
+    ["Edit|Write", "apply_patch", true],
+    ["mcp__fs__read", "mcp__fs__read_extra", false],
+    ["^mcp__fs__.*$", "mcp__fs__read", true],
+    ["^Bash$", "Bashful", false],
+    ["", "Read", true],
+    ["*", "Read", true],
+    ["bash", "Bash", false],
+  ] as const)("%s against %s", (pattern, tool, expected) => {
+    expect(matchesCodexTool(pattern, tool)).toBe(expected);
+  });
+});
+
+test("both patch tools preserve the original patch including its final newline", () => {
+  const patchText = "*** Begin Patch\n*** Add File: hello.txt\n+hello\n*** End Patch\n";
+  expect(codexToolInput("apply_patch", { patchText }, "v1")).toEqual({ command: patchText });
+  expect(codexToolInput("patch", { patchText }, "v2")).toEqual({ command: patchText });
+});
+
+describe("Codex command feedback", () => {
+  for (const event of ["Stop", "SubagentStop", "PostToolUse"] as const) {
+    test(event, () => {
+      const exec = {
+        stdout: '{"decision":"block","reason":"retry"}',
+        stderr: "",
+        timedOut: false,
+        truncated: false,
+        stdoutTruncated: false,
+        stderrTruncated: false,
+      };
+      expect(parseCodexCommandOutput({ ...exec, exitCode: 1 }, event).status).toBe("error");
+      expect(parseCodexCommandOutput({ ...exec, exitCode: 2 }, event).status).toBe("error");
+      expect(
+        parseCodexCommandOutput({ ...exec, exitCode: 0, stdout: '{"decision":"block"}' }, event)
+          .status
+      ).toBe("error");
+      expect(
+        parseCodexCommandOutput({ ...exec, exitCode: 2, stderr: " feedback " }, event).output
+          ?.reason
+      ).toBe("feedback");
+    });
+  }
+});

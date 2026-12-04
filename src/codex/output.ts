@@ -104,6 +104,22 @@ export function parseCodexCommandOutput(result: ExecResult, event: HookEventName
       message: `hook timed out${result.error === undefined ? "" : `: ${result.error}`}`,
     };
   }
+  const feedbackEvent = event === "Stop" || event === "SubagentStop" || event === "PostToolUse";
+  if (feedbackEvent && result.exitCode !== 0) {
+    const reason = result.stderr.trim();
+    if (result.exitCode === 2 && reason.length > 0) {
+      return { status: "blocked", exitCode: 2, output: { decision: "block", reason } };
+    }
+    return {
+      status: "error",
+      exitCode: result.exitCode,
+      message:
+        result.error ??
+        (result.exitCode === 2
+          ? "Codex hook exited 2 without feedback on stderr"
+          : `hook exited ${result.exitCode}`),
+    };
+  }
   if (result.exitCode === 2) {
     const reason = result.stderr.trim().length > 0 ? result.stderr.trim() : result.stdout.trim();
     return {
@@ -123,6 +139,14 @@ export function parseCodexCommandOutput(result: ExecResult, event: HookEventName
   if (stdout.length > 0) {
     const output = parseCodexJson(stdout);
     if (output !== undefined) {
+      if (
+        feedbackEvent &&
+        output.continue !== false &&
+        output.decision === "block" &&
+        !output.reason?.trim()
+      ) {
+        return { status: "error", exitCode: 0, message: "Codex block feedback requires a reason" };
+      }
       const invalid = validateCodexEventOutput(event, output);
       if (invalid !== undefined)
         return { status: "error", exitCode: result.exitCode, message: invalid };
@@ -167,6 +191,18 @@ export function mergeCodexDecisions(
   event: HookEventName,
   inputs: readonly DecisionInput[]
 ): Decision {
+  if (event === "PostToolUse") {
+    const feedbackInputs = inputs.map((input) => {
+      const output = input.output;
+      if (output?.continue !== false) return input;
+      const stopText = output.stopReason ?? "PostToolUse hook stopped execution";
+      const reason = output.reason?.trim() || stopText;
+      return { ...input, output: { ...output, decision: "block" as const, reason } };
+    });
+    const decision = mergeDecisions(event, feedbackInputs, "codex");
+    decision.stop = false;
+    return decision;
+  }
   const decision = mergeDecisions(event, inputs, "codex");
   const firstStop = inputs.find((input) => input.output?.continue === false);
   if ((event === "Stop" || event === "SubagentStop") && firstStop !== undefined) {
@@ -174,15 +210,6 @@ export function mergeCodexDecisions(
     decision.stop = true;
     if (decision.stopReason === undefined) {
       decision.stopReason =
-        firstStop.output?.stopReason ?? firstStop.output?.reason ?? "stopped by Codex hook";
-    }
-  }
-  if (event === "PostToolUse" && firstStop !== undefined) {
-    // Codex replaces the tool result and continues; it does not end the turn.
-    decision.stop = false;
-    decision.blocked = true;
-    if (decision.reason === undefined) {
-      decision.reason =
         firstStop.output?.stopReason ?? firstStop.output?.reason ?? "stopped by Codex hook";
     }
   }

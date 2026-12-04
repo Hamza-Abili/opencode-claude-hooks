@@ -132,7 +132,8 @@ describe("V1 adapter", () => {
               hooks: [
                 {
                   type: "command",
-                  command: 'printf \'%s\' \'{"decision":"block","reason":"replace"}\'',
+                  command:
+                    'printf \'%s\' \'{"decision":"block","reason":"replace","hookSpecificOutput":{"hookEventName":"PostToolUse","additionalContext":"post context"}}\'',
                 },
               ],
             },
@@ -151,7 +152,10 @@ describe("V1 adapter", () => {
       { tool: "bash", sessionID: "s", callID: "c", args: { command: "ls" } },
       output
     );
-    expect(output.output).toBe("replace");
+    const text = output.output;
+    expect(text.startsWith("replace\n")).toBe(true);
+    expect(text).toContain("post context");
+    expect(text).not.toContain("original");
   });
 
   test("applies Codex updatedInput to Bash arguments", async () => {

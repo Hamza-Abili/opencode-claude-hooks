@@ -228,7 +228,9 @@ export function codexToolInput(
       return { command: synthesizePatch("edit", filePath(value, dialect), value) };
     case "write":
       return { command: synthesizePatch("write", filePath(value, dialect), value) };
+    case "apply_patch":
     case "patch":
+      if (typeof value.patchText === "string") return { command: value.patchText };
       return typeof value.patch === "string"
         ? { command: value.patch }
         : typeof value.command === "string"
