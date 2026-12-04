@@ -12,6 +12,7 @@ const result = await Bun.build({
   format: "esm",
   minify: false,
   sourcemap: "none",
+  footer: `/* smol-toml\n${await readFile(new URL("../node_modules/smol-toml/LICENSE", import.meta.url), "utf8")}*/`,
 });
 
 if (!result.success) {

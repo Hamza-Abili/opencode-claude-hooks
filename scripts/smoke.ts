@@ -141,6 +141,66 @@ for (const runtime of runtimes) {
     throw new Error(`${runtime.label} cli output is missing the version prefix`);
   }
 }
+
+const policyHome = join(directory, "policy-home");
+await mkdir(join(policyHome, ".codex"), { recursive: true });
+await writeFile(
+  join(policyHome, ".codex", "hooks.json"),
+  `${JSON.stringify(
+    {
+      hooks: {
+        Stop: [{ hooks: [{ type: "command", command: "echo codex" }] }],
+      },
+    },
+    null,
+    2
+  )}\n`,
+  "utf8"
+);
+for (const check of [
+  { name: "disabled", config: "[features]\nhooks = false\n", warning: "disabled" },
+  { name: "malformed", config: "not = = toml\n", warning: "invalid or unreadable" },
+]) {
+  await writeFile(join(policyHome, ".codex", "config.toml"), check.config, "utf8");
+  for (const runtime of runtimes) {
+    const run = Bun.spawn(
+      [
+        runtime.path,
+        cli,
+        "doctor",
+        "--directory",
+        directory,
+        "--home",
+        policyHome,
+        "--dialect",
+        "codex",
+        "--json",
+      ],
+      { stdout: "pipe", stderr: "pipe" }
+    );
+    const stdout = await new Response(run.stdout).text();
+    const stderr = await new Response(run.stderr).text();
+    const code = await run.exited;
+    if (code !== 0) {
+      console.error(stderr);
+      throw new Error(`${runtime.label} ${check.name} policy doctor exited ${code}`);
+    }
+    const policyReport = JSON.parse(stdout) as {
+      sources: Array<{ dialect: string; scope?: string }>;
+      warnings: string[];
+    };
+    if (
+      policyReport.sources.some(
+        (source) => source.dialect === "codex" && source.scope !== "managed"
+      )
+    ) {
+      throw new Error(`${runtime.label} ${check.name} policy: expected no user Codex sources`);
+    }
+    if (!policyReport.warnings.some((warning) => warning.includes(check.warning))) {
+      throw new Error(`${runtime.label} ${check.name} policy: missing warning`);
+    }
+  }
+}
 console.log(
   `smoke ok (${report.sources.length} source, ${report.unsupportedHandlers.length} unsupported handler; cli ${runtimes.map((runtime) => runtime.label).join("+")})`
 );

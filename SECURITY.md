@@ -100,8 +100,17 @@ user can read.
 - Codex `PermissionRequest`, `PreModelRequest`, `PostModelRequest` and
   `Interrupt` are not emitted. Codex inline `config.toml` hooks, managed inline
   hooks, plugins and async delivery are not implemented. Managed
-  `requirements.toml`/`config.toml` policy and managed system `hooks.json` are
-  read; unreadable policy files and managed inline hooks fail closed.
+  `requirements.toml`, legacy `managed_config.toml`, managed `config.toml`
+  policy and managed system `hooks.json` are read with Codex layer precedence;
+  `allow_managed_hooks_only` is honoured from `requirements.toml` only. Invalid
+  or unreadable policy files and managed inline hooks fail closed. An invalid
+  or unreadable user `config.toml` skips user and project Codex sources. macOS
+  MDM-managed Codex preferences are not read; use the managed directory for
+  policy.
+- Codex policy parsing uses the host Bun's TOML parser in the plugin. It is
+  tested with Bun 1.4.3; older Bun parsers may accept malformed TOML, so use a
+  current Bun when managed policy enforcement matters. The Node CLI bundles
+  smol-toml and is not affected.
 - Codex `apply_patch` hook input is synthesised from OpenCode edit arguments and
   is approximate; `updatedInput` rewrites for `apply_patch` are not applied.
 - Codex matchers use JavaScript `RegExp`; Rust-specific regex constructs are

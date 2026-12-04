@@ -133,13 +133,21 @@ trusts the default user/managed sources for both dialects; project sources,
 custom `CODEX_HOME` locations and explicit cross-project `codexSources` require
 an explicit fingerprint or `trust: "prompt"`.
 
-Managed policy is read from the platform managed root (`/etc/codex` by default),
-including `requirements.toml` and `config.toml`; managed system `hooks.json` is
-considered whenever Codex is active, including `codexSources`-only installs. `features.hooks = false`
-disables Codex sources, and `allow_managed_hooks_only = true` loads only the
-managed `hooks.json`. Managed inline hooks and unreadable managed policy files
-fail closed (no Codex sources loaded); Codex plugin discovery and Windows are
-not implemented.
+Managed policy is read from the platform managed root (`/etc/codex` by default):
+`requirements.toml`, legacy `managed_config.toml`, and `config.toml`; managed
+system `hooks.json` is considered whenever Codex hooks are enabled, including
+`codexSources`-only installs. `features.hooks = false` is honoured from those
+files with Codex's layer precedence: an enforced `requirements.toml` value wins
+over legacy `managed_config.toml`, which wins over the user `config.toml`, which
+wins over the system `config.toml`. The `feature_requirements` alias and
+`allow_managed_hooks_only = true` are read from `requirements.toml` only; the
+latter restricts discovery to the managed `hooks.json` when hooks are enabled.
+An explicit project source still honours its own `config.toml`
+`features.hooks = false` as a project-local opt-out. Managed inline hooks and
+invalid or unreadable managed policy fail closed (no Codex sources loaded). An
+invalid or unreadable user `config.toml` also skips user and project sources.
+macOS MDM-managed preferences are not read; use the managed directory for
+policy.
 
 ## Quick start
 
@@ -394,7 +402,10 @@ support and the new name:
 
 ## Related projects
 
-- The [hook conformance corpus](tests/conformance/README.md) comes from [j-256/opencode-harness-hooks](https://github.com/j-256/opencode-harness-hooks), a retired experimental implementation. Its native observations and host profiles are available for further comparisons.
+- The [hook conformance corpus](https://github.com/Hamza-Abili/opencode-hooks/blob/main/tests/conformance/README.md)
+  comes from [j-256/opencode-harness-hooks](https://github.com/j-256/opencode-harness-hooks),
+  a retired experimental implementation. Its native observations and host
+  profiles are available for further comparisons.
 - [magarcia/opencode-claude-hooks](https://github.com/magarcia/opencode-claude-hooks) —
   older V1-era Claude Code hook bridge.
 
@@ -434,8 +445,12 @@ overrides it) and no model or API key.
 The repository has no runtime dependencies. The plugin runs inside OpenCode's
 Bun runtime; the published CLI is a Node-compatible bundle. If Bun is present,
 frontmatter is parsed with `Bun.YAML`; otherwise a small built-in YAML subset
-keeps the doctor working.
+keeps the doctor working. Codex policy files use a TOML parser in both
+environments: Bun's parser in the plugin, and a bundled smol-toml parser in the
+Node CLI. Invalid or unreadable managed policy disables Codex discovery and
+produces a diagnostic.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE). The Node CLI bundle embeds smol-toml under the
+BSD-3-Clause license; its notice is included at the end of `dist/cli.mjs`.
