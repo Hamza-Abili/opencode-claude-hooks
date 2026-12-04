@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.2.1
+
+Security and compatibility release.
+
+- Fixed GHSA-fqm2-gmjc-6hg4 (reported by j-256): managed Codex policy
+  parsing. `features.hooks = false` is now read as TOML in every valid form,
+  including quoted keys, dotted keys and inline tables, and the
+  `feature_requirements` alias is accepted in `requirements.toml`. The legacy
+  `/etc/codex/managed_config.toml` config layer is honoured with Codex layer
+  precedence, and user config now correctly overrides the system config layer.
+  `allow_managed_hooks_only` remains requirements-only, and invalid or
+  unreadable managed policy fails closed instead of loading user hooks.
+- An invalid or unreadable user `config.toml` now skips user and project Codex
+  sources and reports a diagnostic.
+- Codex matchers now treat plain tool names and `|`-separated alternatives
+  exactly; regex matchers are unchanged. `apply_patch` matches the `Edit` and
+  `Write` aliases, and V1/V2 preserve the original patch text.
+- `Stop`, `SubagentStop` and `PostToolUse` treat non-zero exits as failures,
+  require a non-empty block reason, and keep model-facing feedback together with
+  `additionalContext`.
+- Added the MIT hook conformance corpus and catalog from
+  j-256/opencode-harness-hooks. Fixtures are reference material; executable
+  cases cover Stop decisions, matcher semantics, patch input and feedback.
+- Codex policy parsing uses Bun's TOML parser in the plugin and a bundled
+  smol-toml parser in the Node CLI, preserving zero runtime dependencies.
+
 ## 0.2.0
 
 Universal hook bridge release. Claude Code behaviour is preserved; Codex support

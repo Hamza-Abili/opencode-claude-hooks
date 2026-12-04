@@ -551,6 +551,256 @@ describe("Codex discovery", () => {
     );
   });
 
+  test("managed requirements accept TOML spellings, aliases and legacy config", async () => {
+    const directory = await tempDir("och-codex-");
+    const home = join(directory, "home");
+    const managedRoot = join(directory, "managed");
+    await writeJson(join(home, ".codex", "hooks.json"), {
+      hooks: { Stop: [{ hooks: [cmd("true")] }] },
+    });
+    const parsed = options({ dialects: ["codex"] }, directory);
+    const discover = () =>
+      discoverCodex({ directory, home, options: parsed, env: {}, managedRoot });
+
+    for (const text of [
+      "[features]\nhooks = false\n",
+      "features = { hooks = false }\n",
+      "features.hooks = false\n",
+      '["features"]\n"hooks" = false\n',
+      "[features]\ncodex_hooks = false\n",
+      "[feature_requirements]\nhooks = false\n",
+      "feature_requirements.hooks = false\n",
+    ]) {
+      await writeText(join(managedRoot, "requirements.toml"), text);
+      const discovered = await discover();
+      expect(discovered.sources).toHaveLength(0);
+      expect(discovered.warnings.some((warning) => warning.includes("disables hooks"))).toBe(true);
+    }
+
+    const legacyRoot = join(directory, "legacy");
+    const discoverLegacy = () =>
+      discoverCodex({ directory, home, options: parsed, env: {}, managedRoot: legacyRoot });
+    await writeText(join(legacyRoot, "managed_config.toml"), "[features]\nhooks = false\n");
+    const disabled = await discoverLegacy();
+    expect(disabled.sources).toHaveLength(0);
+    expect(disabled.warnings.some((warning) => warning.includes("disables hooks"))).toBe(true);
+
+    // The legacy file is a config layer, not a requirements file: only
+    // `[features]` is valid, and `allow_managed_hooks_only` is ignored.
+    await writeText(
+      join(legacyRoot, "managed_config.toml"),
+      "[feature_requirements]\nhooks = false\n"
+    );
+    const alias = await discoverLegacy();
+    expect(alias.sources).toHaveLength(1);
+    expect(alias.sources[0]?.scope).toBe("user");
+
+    await writeText(
+      join(legacyRoot, "managed_config.toml"),
+      "allow_managed_hooks_only = true\n[features]\nhooks = true\n"
+    );
+    await writeJson(join(legacyRoot, "hooks.json"), {
+      hooks: { SessionStart: [{ hooks: [cmd("true")] }] },
+    });
+    const managed = await discoverLegacy();
+    expect(managed.sources).toHaveLength(2);
+    expect(managed.sources.some((source) => source.scope === "managed")).toBe(true);
+    expect(managed.sources.some((source) => source.scope === "user")).toBe(true);
+  });
+
+  test("requirements pin hooks over legacy config", async () => {
+    const directory = await tempDir("och-codex-");
+    const home = join(directory, "home");
+    const managedRoot = join(directory, "managed");
+    await writeJson(join(home, ".codex", "hooks.json"), {
+      hooks: { Stop: [{ hooks: [cmd("true")] }] },
+    });
+    await writeJson(join(managedRoot, "hooks.json"), {
+      hooks: { SessionStart: [{ hooks: [cmd("true")] }] },
+    });
+    const parsed = options({ dialects: ["codex"] }, directory);
+    const discover = () =>
+      discoverCodex({ directory, home, options: parsed, env: {}, managedRoot });
+
+    await writeText(join(managedRoot, "requirements.toml"), "[features]\nhooks = true\n");
+    await writeText(join(managedRoot, "managed_config.toml"), "[features]\nhooks = false\n");
+    const required = await discover();
+    expect(required.sources).toHaveLength(2);
+    expect(required.sources.some((source) => source.scope === "managed")).toBe(true);
+    expect(required.sources.some((source) => source.scope === "user")).toBe(true);
+
+    await writeText(join(managedRoot, "requirements.toml"), "[features]\nhooks = false\n");
+    await writeText(join(managedRoot, "managed_config.toml"), "[features]\nhooks = true\n");
+    const disabled = await discover();
+    expect(disabled.sources).toHaveLength(0);
+  });
+
+  test("user config overrides system config; legacy overrides both", async () => {
+    const directory = await tempDir("och-codex-");
+    const home = join(directory, "home");
+    const managedRoot = join(directory, "managed");
+    await writeJson(join(home, ".codex", "hooks.json"), {
+      hooks: { Stop: [{ hooks: [cmd("true")] }] },
+    });
+    await writeJson(join(managedRoot, "hooks.json"), {
+      hooks: { SessionStart: [{ hooks: [cmd("true")] }] },
+    });
+    const parsed = options({ dialects: ["codex"] }, directory);
+    const discover = () =>
+      discoverCodex({ directory, home, options: parsed, env: {}, managedRoot });
+
+    await writeText(join(managedRoot, "config.toml"), "[features]\nhooks = false\n");
+    await writeText(join(home, ".codex", "config.toml"), "[features]\nhooks = true\n");
+    const userWins = await discover();
+    expect(userWins.sources).toHaveLength(2);
+
+    await writeText(join(managedRoot, "config.toml"), "[features]\nhooks = true\n");
+    await writeText(join(home, ".codex", "config.toml"), "[features]\nhooks = false\n");
+    const userDisables = await discover();
+    expect(userDisables.sources).toHaveLength(0);
+    expect(
+      userDisables.warnings.some((warning) => warning.includes("user and project sources skipped"))
+    ).toBe(true);
+
+    await writeText(join(managedRoot, "managed_config.toml"), "[features]\nhooks = false\n");
+    await writeText(join(home, ".codex", "config.toml"), "[features]\nhooks = true\n");
+    const legacyWins = await discover();
+    expect(legacyWins.sources).toHaveLength(0);
+    expect(legacyWins.warnings.some((warning) => warning.includes("managed Codex policy"))).toBe(
+      true
+    );
+
+    await writeText(join(managedRoot, "managed_config.toml"), "[features]\nhooks = true\n");
+    await writeText(join(home, ".codex", "config.toml"), "[features]\nhooks = false\n");
+    const legacyEnables = await discover();
+    expect(legacyEnables.sources).toHaveLength(2);
+  });
+
+  test("invalid managed or user policy fails closed", async () => {
+    const directory = await tempDir("och-codex-");
+    const home = join(directory, "home");
+    const managedRoot = join(directory, "managed");
+    await writeJson(join(home, ".codex", "hooks.json"), {
+      hooks: { Stop: [{ hooks: [cmd("true")] }] },
+    });
+    const parsed = options({ dialects: ["codex"] }, directory);
+    const discover = () =>
+      discoverCodex({ directory, home, options: parsed, env: {}, managedRoot });
+
+    for (const text of [
+      "not = = toml",
+      '[features]\nhooks = "false"\n',
+      "features = 1979-05-27\n",
+      "[features]\nhooks = true\n[feature_requirements]\nhooks = false\n",
+    ]) {
+      await writeText(join(managedRoot, "requirements.toml"), text);
+      const discovered = await discover();
+      expect(discovered.sources).toHaveLength(0);
+      expect(discovered.warnings.some((warning) => warning.includes("invalid or unreadable"))).toBe(
+        true
+      );
+    }
+
+    const legacyRoot = join(directory, "legacy");
+    await writeText(join(legacyRoot, "managed_config.toml"), "not = = toml");
+    const legacyInvalid = await discoverCodex({
+      directory,
+      home,
+      options: parsed,
+      env: {},
+      managedRoot: legacyRoot,
+    });
+    expect(legacyInvalid.sources).toHaveLength(0);
+    expect(
+      legacyInvalid.warnings.some((warning) => warning.includes("invalid or unreadable"))
+    ).toBe(true);
+
+    await writeText(join(home, ".codex", "config.toml"), "not = = toml");
+    const project = join(directory, "project");
+    await writeJson(join(project, ".codex", "hooks.json"), {
+      hooks: { PreToolUse: [{ hooks: [cmd("true")] }] },
+    });
+    const discovered = await discoverCodex({
+      directory,
+      home,
+      options: options({ dialects: ["codex"], codexSources: [project] }, directory),
+      env: {},
+      managedRoot: join(directory, "empty-managed"),
+    });
+    expect(discovered.sources).toHaveLength(0);
+    expect(
+      discovered.warnings.some((warning) => warning.includes("user and project sources skipped"))
+    ).toBe(true);
+  });
+
+  test("invalid user config does not suppress managed hooks", async () => {
+    const directory = await tempDir("och-codex-");
+    const home = join(directory, "home");
+    const managedRoot = join(directory, "managed");
+    await writeJson(join(home, ".codex", "hooks.json"), {
+      hooks: { Stop: [{ hooks: [cmd("true")] }] },
+    });
+    await writeText(join(home, ".codex", "config.toml"), "not = = toml");
+    await writeJson(join(managedRoot, "hooks.json"), {
+      hooks: { SessionStart: [{ hooks: [cmd("true")] }] },
+    });
+    const parsed = options({ dialects: ["codex"] }, directory);
+    const discover = () =>
+      discoverCodex({ directory, home, options: parsed, env: {}, managedRoot });
+
+    const managed = await discover();
+    expect(managed.sources).toHaveLength(1);
+    expect(managed.sources[0]?.scope).toBe("managed");
+    expect(
+      managed.warnings.some((warning) => warning.includes("user and project sources skipped"))
+    ).toBe(true);
+
+    await writeText(join(managedRoot, "requirements.toml"), "[features]\nhooks = true\n");
+    const pinned = await discover();
+    expect(pinned.sources).toHaveLength(1);
+    expect(pinned.sources[0]?.scope).toBe("managed");
+
+    await writeText(
+      join(managedRoot, "requirements.toml"),
+      "allow_managed_hooks_only = true\n[features]\nhooks = true\n"
+    );
+    const managedOnly = await discover();
+    expect(managedOnly.sources).toHaveLength(1);
+    expect(managedOnly.sources[0]?.scope).toBe("managed");
+
+    await writeText(join(managedRoot, "requirements.toml"), "");
+    await writeText(join(managedRoot, "managed_config.toml"), "[features]\nhooks = false\n");
+    const legacyDisabled = await discover();
+    expect(legacyDisabled.sources).toHaveLength(0);
+
+    await writeText(join(managedRoot, "managed_config.toml"), "");
+    await writeText(join(managedRoot, "config.toml"), "[features]\nhooks = false\n");
+    const systemDisabled = await discover();
+    expect(systemDisabled.sources).toHaveLength(0);
+  });
+
+  test("allow_managed_hooks_only is requirements-only", async () => {
+    const directory = await tempDir("och-codex-");
+    const home = join(directory, "home");
+    await writeJson(join(home, ".codex", "hooks.json"), {
+      hooks: { Stop: [{ hooks: [cmd("true")] }] },
+    });
+    await writeText(
+      join(home, ".codex", "config.toml"),
+      'allow_managed_hooks_only = "not-a-boolean"\n'
+    );
+    const parsed = options({ dialects: ["codex"] }, directory);
+    const discovered = await discoverCodex({
+      directory,
+      home,
+      options: parsed,
+      env: {},
+      managedRoot: join(directory, "managed"),
+    });
+    expect(discovered.sources).toHaveLength(1);
+    expect(discovered.sources[0]?.scope).toBe("user");
+  });
+
   test("managed config.toml disables hooks or fails closed on inline hooks", async () => {
     const directory = await tempDir("och-codex-");
     const home = join(directory, "home");
@@ -613,6 +863,18 @@ describe("Codex discovery", () => {
     });
     expect(config.sources).toHaveLength(0);
     expect(config.warnings.some((warning) => warning.includes("unreadable"))).toBe(true);
+
+    const legacyRoot = join(directory, "managed-legacy");
+    await mkdir(join(legacyRoot, "managed_config.toml"), { recursive: true });
+    const legacy = await discoverCodex({
+      directory,
+      home,
+      options: parsed,
+      env: {},
+      managedRoot: legacyRoot,
+    });
+    expect(legacy.sources).toHaveLength(0);
+    expect(legacy.warnings.some((warning) => warning.includes("unreadable"))).toBe(true);
   });
 
   test("project .codex/config.toml disables an explicit project source", async () => {

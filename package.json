@@ -1,6 +1,6 @@
 {
   "name": "@hamzaabili/opencode-hooks",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "OpenCode V1 + V2 plugin: run Claude Code and Codex hooks natively, with dialect-specific parsing, trust, timeouts, structured decisions and a compatibility doctor. Zero runtime dependencies.",
   "type": "module",
   "license": "MIT",
@@ -42,6 +42,12 @@
   "oc-plugin": [
     "server"
   ],
+  "imports": {
+    "#toml": {
+      "bun": "./src/codex/toml.ts",
+      "default": "smol-toml"
+    }
+  },
   "exports": {
     "./cli": "./dist/cli.mjs",
     "./package.json": "./package.json",
@@ -72,6 +78,7 @@
   "devDependencies": {
     "@biomejs/biome": "^2.6.6",
     "@types/bun": "^1.4.4",
+    "smol-toml": "1.9.1",
     "typescript": "^7.0.2"
   },
   "engines": {

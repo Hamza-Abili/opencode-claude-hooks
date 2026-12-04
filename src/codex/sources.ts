@@ -1,5 +1,6 @@
-import { realpath } from "node:fs/promises";
+import { lstat, readFile, realpath } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
+import { parse } from "#toml";
 import type { Discovered, HookSource, Options, Scope } from "../types.ts";
 import { isDirectory, isInside, pathExists, readTextFile } from "../util.ts";
 import { parseCodexHooksFile } from "./parse.ts";
@@ -55,22 +56,56 @@ async function canonical(path: string): Promise<string> {
   }
 }
 
-function hasInlineHooks(value: string): boolean {
-  return /(^|\n)\s*\[\[?hooks(?:\.|\])/.test(value);
+interface HookPolicy {
+  enabled?: boolean;
+  managedOnly: boolean;
+  inline: boolean;
 }
 
-/** Best-effort scan of the `[features]` hooks flag; full TOML is out of scope. */
-function featuresHooksSetting(value: string): boolean | undefined {
-  const section = /(^|\n)\s*\[\s*features\s*\]\s*\n([\s\S]*?)(?=\n\s*\[|\s*$)/.exec(value);
-  if (section === null) return undefined;
-  const body = section[2] ?? "";
-  if (/(^|\n)\s*(?:codex_)?hooks\s*=\s*false\s*(?:#.*)?$/m.test(body)) return false;
-  if (/(^|\n)\s*(?:codex_)?hooks\s*=\s*true\s*(?:#.*)?$/m.test(body)) return true;
-  return undefined;
+function table(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
-function allowManagedHooksOnly(value: string): boolean {
-  return /(^|\n)\s*allow_managed_hooks_only\s*=\s*true\s*(?:#.*)?$/m.test(value);
+function optionalBoolean(value: unknown): boolean | undefined {
+  if (value === undefined || typeof value === "boolean") return value;
+  throw new Error("expected a boolean hook policy setting");
+}
+
+async function readPolicy(
+  path: string,
+  featureRequirements = false
+): Promise<HookPolicy | undefined> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    try {
+      await lstat(path);
+    } catch (statError) {
+      if ((statError as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw statError;
+    }
+    throw error;
+  }
+  const doc = parse(text);
+  let features = doc.features;
+  if (featureRequirements) {
+    if (features !== undefined && doc.feature_requirements !== undefined) {
+      throw new Error("duplicate features table");
+    }
+    features = features ?? doc.feature_requirements;
+  }
+  if (features !== undefined && !table(features)) throw new Error("invalid features table");
+  const enabled = optionalBoolean(features?.hooks);
+  const legacy = optionalBoolean(features?.codex_hooks);
+  return {
+    enabled: enabled === false || legacy === false ? false : (enabled ?? legacy),
+    managedOnly: featureRequirements && optionalBoolean(doc.allow_managed_hooks_only) === true,
+    inline: Object.hasOwn(doc, "hooks"),
+  };
 }
 
 async function scopeFor(
@@ -149,13 +184,18 @@ async function addPath(
 async function checkProjectConfig(directory: string, output: MutableDiscovered): Promise<boolean> {
   const candidates = [join(directory, "config.toml"), join(directory, ".codex", "config.toml")];
   for (const path of candidates) {
-    const text = await readTextFile(path);
-    if (text === undefined) continue;
-    if (featuresHooksSetting(text) === false) {
+    let policy: HookPolicy | undefined;
+    try {
+      policy = await readPolicy(path);
+    } catch {
+      output.warnings.push(`${path}: invalid or unreadable Codex configuration; source skipped`);
+      return false;
+    }
+    if (policy?.enabled === false) {
       output.warnings.push(`${path}: Codex hooks are disabled; source skipped`);
       return false;
     }
-    if (hasInlineHooks(text)) {
+    if (policy?.inline) {
       output.warnings.push(
         `${path}: inline [hooks] in config.toml is not supported; use hooks.json`
       );
@@ -192,44 +232,76 @@ export async function discoverCodex(input: CodexDiscoverInput): Promise<Discover
 
   const managedRequirementsPath = join(managedRoot, "requirements.toml");
   const managedConfigPath = join(managedRoot, "config.toml");
-  const requirementsPresent = await pathExists(managedRequirementsPath);
-  const managedRequirements = requirementsPresent
-    ? await readTextFile(managedRequirementsPath)
-    : undefined;
-  if (requirementsPresent && managedRequirements === undefined) {
+  const legacyManagedPath = join(managedRoot, "managed_config.toml");
+  let requirements: HookPolicy | undefined;
+  let managedConfig: HookPolicy | undefined;
+  let legacyManaged: HookPolicy | undefined;
+  let policyPath = managedRequirementsPath;
+  try {
+    requirements = await readPolicy(policyPath, true);
+    policyPath = managedConfigPath;
+    managedConfig = await readPolicy(policyPath);
+    policyPath = legacyManagedPath;
+    legacyManaged = await readPolicy(policyPath);
+  } catch {
     output.warnings.push(
-      `${managedRequirementsPath}: managed policy is unreadable; no Codex sources loaded`
+      `${policyPath}: managed policy is invalid or unreadable; no Codex sources loaded`
     );
     return output;
   }
-  const managedConfigPresent = await pathExists(managedConfigPath);
-  const managedConfig = managedConfigPresent ? await readTextFile(managedConfigPath) : undefined;
-  if (managedConfigPresent && managedConfig === undefined) {
-    output.warnings.push(
-      `${managedConfigPath}: managed Codex config is unreadable; no Codex sources loaded`
-    );
-    return output;
-  }
-  if (
-    (managedRequirements !== undefined && hasInlineHooks(managedRequirements)) ||
-    (managedConfig !== undefined && hasInlineHooks(managedConfig))
-  ) {
+  if (requirements?.inline || managedConfig?.inline || legacyManaged?.inline) {
     output.warnings.push(
       `${managedRoot}: managed inline hooks are not supported; no Codex sources loaded`
     );
     return output;
   }
-  const managedRequirementSetting =
-    managedRequirements === undefined ? undefined : featuresHooksSetting(managedRequirements);
-  const managedConfigSetting =
-    managedConfig === undefined ? undefined : featuresHooksSetting(managedConfig);
-  const managedHooks = managedRequirementSetting ?? managedConfigSetting;
-  const managedOnly =
-    managedRequirements !== undefined && allowManagedHooksOnly(managedRequirements);
-  if (managedHooks === false) {
+
+  // Codex precedence is: requirements pin > legacy managed_config.toml > user
+  // config.toml > system config.toml. Requirements are enforced constraints;
+  // the other three are ordinary config layers.
+  const requiredHooks = requirements?.enabled;
+  if (requiredHooks === false) {
     output.warnings.push(
-      `${managedRoot}: managed Codex policy disables hooks; no Codex sources loaded`
+      `${managedRequirementsPath}: managed Codex policy disables hooks; no Codex sources loaded`
     );
+    return output;
+  }
+  if (requiredHooks === undefined && legacyManaged?.enabled === false) {
+    output.warnings.push(
+      `${legacyManagedPath}: managed Codex policy disables hooks; no Codex sources loaded`
+    );
+    return output;
+  }
+
+  const configPath = join(root, "config.toml");
+  let config: HookPolicy | undefined;
+  let userConfigInvalid = false;
+  try {
+    config = await readPolicy(configPath);
+  } catch {
+    userConfigInvalid = true;
+    output.warnings.push(
+      `${configPath}: invalid or unreadable Codex configuration; user and project sources skipped`
+    );
+  }
+  if (config?.inline) {
+    output.warnings.push(
+      `${configPath}: inline [hooks] in config.toml is not supported; use hooks.json`
+    );
+  }
+
+  const configuredHooks = legacyManaged?.enabled ?? config?.enabled ?? managedConfig?.enabled;
+  const managedHooks = requiredHooks ?? configuredHooks;
+  if (managedHooks === false) {
+    if (config?.enabled === false) {
+      output.warnings.push(
+        `${configPath}: Codex hooks are disabled ([features] hooks = false); user and project sources skipped`
+      );
+    } else {
+      output.warnings.push(
+        `${managedConfigPath}: managed Codex policy disables hooks; no Codex sources loaded`
+      );
+    }
     return output;
   }
 
@@ -244,7 +316,7 @@ export async function discoverCodex(input: CodexDiscoverInput): Promise<Discover
     );
   }
 
-  if (managedOnly) {
+  if (requirements?.managedOnly === true) {
     if (input.options.codexSources.length > 0) {
       output.warnings.push(
         `${managedRequirementsPath}: allow_managed_hooks_only ignores explicit codexSources`
@@ -258,22 +330,7 @@ export async function discoverCodex(input: CodexDiscoverInput): Promise<Discover
     return output;
   }
 
-  const configPath = join(root, "config.toml");
-  const config = await readTextFile(configPath);
-  const userHooks = config === undefined ? undefined : featuresHooksSetting(config);
-  const localDisabled = managedHooks !== true && userHooks === false;
-  if (config !== undefined && hasInlineHooks(config)) {
-    output.warnings.push(
-      `${configPath}: inline [hooks] in config.toml is not supported; use hooks.json`
-    );
-  }
-
-  if (localDisabled) {
-    output.warnings.push(
-      `${configPath}: Codex hooks are disabled ([features] hooks = false); user and project sources skipped`
-    );
-    return output;
-  }
+  if (userConfigInvalid) return output;
 
   const userHooksPath = join(root, "hooks.json");
   if (autoUser && (await pathExists(userHooksPath))) {
